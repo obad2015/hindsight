@@ -1,20 +1,23 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
 sys.path.insert(0, str(LIB))
-from nsit import enforce, hookmain, scope, store  # noqa: E402
+from nsit import cli, enforce, hookmain, scope, store  # noqa: E402
 
 BILLING = {"text": "Money is integer cents", "why": "float drift", "who": "ana",
            "scope": {"paths": ["src/billing/**"], "commands": [r"\bpsql\b"], "task": ["invoice"]}}
 GEN = {"text": "Never edit src/gen/; run make gen", "enforce": [{"tool": "Edit", "match": "src/gen/**", "level": "remind"}]}
 RM = {"text": "No rm -rf", "enforce": [{"tool": "Bash", "match": r"^rm -rf", "level": "remind"}]}
+GUARDS = {"text": "No rm -rf, no src/gen edits", "enforce": [RM["enforce"][0], GEN["enforce"][0]]}
 BLOCK = {**GEN, "enforce": [{"tool": "Bash", "match": "^make", "level": "remind"}, {**GEN["enforce"][0], "level": "block"}]}
 
 
@@ -48,9 +51,24 @@ CASES = [
         ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Re-run"),
         ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "ctx:breaks a rule"),
         ("s1", tool("Edit", file_path="ROOT/src/api.ts"), ""),
-        ("s2", tool("MultiEdit", file_path="ROOT/src/gen/client.ts"), "deny:after 3 violations; `nsit relax")]),
+        ("s2", tool("MultiEdit", file_path="ROOT/src/gen/client.ts"), "deny:Re-run"),
+        ("s2", tool("MultiEdit", file_path="ROOT/src/gen/client.ts"), "ctx:breaks a rule"),
+        ("s3", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Blocked")]),
     ("block takes effect immediately", BLOCK, [
-        ("s1", tool("Write", file_path="ROOT/src/gen/x.ts"), "deny:after 1 violation; "), ("s1", read("ROOT/src/gen/x.ts"), "")]),
+        ("s1", tool("Write", file_path="ROOT/src/gen/x.ts"), "deny:Blocked"), ("s1", read("ROOT/src/gen/x.ts"), "")]),
+    ("user correction blocks the last broken rule", GEN, [
+        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"), ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "ctx:breaks"),
+        ("s2", prompt("I told you, don't edit generated files"), "ctx:now blocking"),
+        ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Blocked")]),
+    ("only the user lifts a block", BLOCK, [
+        ("s1", tool("Bash", command="nsit relax abc"), "deny:only the user"),
+        ("s1", tool("Bash", command="nsit enforce --item x --tool Edit --match 'src/gen/**'"), "deny:only the user"),
+        ("s1", prompt("ok, relax the gen rule"), ""), ("s1", tool("Bash", command="nsit relax abc"), "")]),
+    ("bash wrappers, nesting and file writes", GUARDS, [
+        (f"s{n}", tool("Bash", command=command), "deny:No rm -rf") for n, command in enumerate([
+            "ls\nrm -rf b", "echo `rm -rf b`", "bash -c 'rm -rf b'", "sudo env X=1 rm -rf b", 'echo "$(rm -rf b)"',
+            "sed -i s/a/b/ src/gen/x.ts", "echo x >> src/gen/y.ts", "cp a.ts src/gen/b.ts"])] + [
+        ("s9", tool("Bash", command="cat src/gen/x.ts"), "")]),
     ("bash regex per subcommand, quotes respected", RM, [
         ("s1", tool("Bash", command="echo 'a && rm -rf b'"), ""), ("s1", tool("Bash", command="cd x && rm -rf b"), "deny:No rm -rf")]),
 ]
@@ -78,6 +96,7 @@ class ScopeEnforceTest(unittest.TestCase):
                     out = self.hook(session, event_name, event)
                     got = (f"deny:{out['permissionDecisionReason']}" if out.get("permissionDecision") == "deny"
                            else f"ctx:{out['additionalContext']}" if out.get("additionalContext") else "")
+                    self.assertNotIn("nsit relax", got)
                     if expected:
                         self.assertTrue(got.startswith(expected.split(":")[0]) and expected.split(":", 1)[1] in got, (event, got))
                     else:
@@ -94,14 +113,42 @@ class ScopeEnforceTest(unittest.TestCase):
         (self.root / ".claude/rules/web.md").write_text("---\npaths: web/**\n---\n- CSS modules\n")
         (self.root / "CLAUDE.md").write_text("<!-- nsit:start -->\n- Use pnpm (ana, 2026-12-04)\n<!-- nsit:end -->\n")
         out = subprocess.run([sys.executable, str(LIB.parent / "bin/nsit"), "why", "src/gen/a.ts"], cwd=self.root,
-                             capture_output=True, text=True, timeout=30).stdout
+                             capture_output=True, text=True, timeout=30,
+                             env={k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}).stdout
         for expected in ("gen.md (paths: src/gen/**)", "- Use pnpm", f"store {item['id']} [claude, remind on src/gen/**"):
             self.assertIn(expected, out)
         self.assertNotIn("CSS modules", out)
 
+    def run_cli(self, *argv):
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.root)}), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            return cli.main(list(argv)), out.getvalue()
+
+    def test_cli_enforce_and_remember(self):
+        (self.root / "CLAUDE.md").write_text("- Never edit files in `src/gen/` by hand.\n")
+        rule = ("enforce", "--rule", "Never edit files in")
+        self.assertEqual(self.run_cli(*rule, "--tool", "Edit|Bash", "--match", "x")[0], 1)
+        self.assertEqual(self.run_cli(*rule, "--tool", "Edit", "--match", str(self.root / "src/gen/**"))[0], 0)
+        self.assertEqual(self.run_cli(*rule, "--tool", "Edit", "--match", "src/gen/**", "--level", "block")[0], 0)
+        [item] = store.list(self.root)
+        self.assertEqual((item["text"], item["enforce"]),
+                         ("Never edit files in `src/gen/` by hand.", [{"tool": "Edit", "match": "src/gen/**", "level": "block"}]))
+        self.run_cli("enforce", "--item", item["id"], "--tool", "Write|Bash", "--glob", "src/gen/**", "--regex", "^make")
+        self.assertEqual([(m["match"], m["level"]) for m in store.list(self.root)[0]["enforce"]], [("src/gen/**", "remind"), ("^make", "remind")])
+        with mock.patch.object(store, "add", return_value=None):
+            self.assertEqual(self.run_cli("enforce", "--rule", "new", "--tool", "Bash", "--regex", "x")[0], 1)
+        self.run_cli("remember", "--text", "Do not modify the DB schema without a migration in db/migrations/")
+        _, out = self.run_cli("remember", "--text", "Never hand-edit `web/legacy/` files")
+        self.assertEqual([i["enforce"] for i in store.list(self.root)[1:]],
+                         [None, [{"tool": "Edit", "match": "web/legacy/", "level": "remind"}]])
+        self.assertIn("guarding edits to web/legacy/", out)
+
     def test_pure_helpers(self):
         for text, match in [("Never edit files in `src/gen/` by hand", "src/gen/"), ("Don't touch api/schema.yaml.", "api/schema.yaml"),
-                            ("Money lives in `src/billing/`", None), ("Never edit files in src/gen/; run make gen", "src/gen/")]:
+                            ("Money lives in `src/billing/`", None), ("Never edit files in src/gen/; run make gen", "src/gen/"),
+                            ("Do not modify the DB schema without a migration in db/migrations/", None),
+                            ("Don't edit the client, change `templates/api.tmpl` instead", None),
+                            ("Never touch e.g. the lockfile", None), ("Never write commits freely, see docs/git.md", None)]:
             self.assertEqual((enforce.suggest_matcher(text) or {}).get("match"), match, text)
         for glob, rel, hit in [("src/gen/", "src/gen/a/b.ts", True), ("src/gen", "src/genx.ts", False), ("*.lock", "a/b/pnpm.lock", True),
                                ("**/*.ts", "x.ts", True), ("src/*.ts", "src/a/b.ts", False)]:

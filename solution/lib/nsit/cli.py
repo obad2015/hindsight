@@ -26,10 +26,12 @@ def _parser() -> argparse.ArgumentParser:
     for name in ("expire", "forget", "relax"):
         sub.add_parser(name).add_argument("id")
     sub.add_parser("why").add_argument("path")
-    enforce = sub.add_parser("enforce")
-    enforce.add_argument("--rule", required=True)
-    enforce.add_argument("--tool", required=True)
-    enforce.add_argument("--match", required=True)
+    enforce = sub.add_parser("enforce", description="One call guards every file tool plus Bash writes to the glob.")
+    enforce.add_argument("--rule", help="CLAUDE.md line (or part of it) the guard enforces")
+    enforce.add_argument("--tool", required=True, help="Edit (all file tools and Bash writes), Bash, or Edit|Bash")
+    enforce.add_argument("--match", help="glob for Edit, regex for Bash")
+    enforce.add_argument("--glob", help="path glob for file tools, e.g. 'src/gen/**'")
+    enforce.add_argument("--regex", help="command regex for Bash, e.g. '^npm '")
     enforce.add_argument("--level", choices=("remind", "block"), default="remind")
     enforce.add_argument("--why", default="")
     enforce.add_argument("--item")
@@ -37,6 +39,7 @@ def _parser() -> argparse.ArgumentParser:
     learn.add_argument("--bad", required=True)
     learn.add_argument("--good", required=True)
     learn.add_argument("--why", default="")
+    learn.add_argument("--replace")
     return parser
 
 
@@ -65,6 +68,8 @@ def _remember(root, args) -> int:
     if matcher and not item.get("enforce"):
         store.update(root, item["id"], enforce=[matcher])
         print(f"guarding edits to {matcher['match']} (remind, escalates to block on repeats)")
+    elif not item.get("enforce") and enforce.PROHIBIT.search(item["text"]):
+        print(f"suggested guard: nsit enforce --item {item['id']} --tool Edit --glob '<path glob>'")
     target = render.target_for(item)
     if target == "store_only":
         store.update(root, item["id"], target=target)

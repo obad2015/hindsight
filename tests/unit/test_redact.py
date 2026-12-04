@@ -34,11 +34,11 @@ SECRETS = [
     ("cli_password_flag", "mysql --password " + "hunter2pass db", "hunter2pass"),
     ("quoted_with_spaces", 'password: "' + "correct horse battery" + '"', "horse"),
     ("aws_secret", "AWS secret access key is " + AWS_SECRET + " ok", AWS_SECRET),
+    ("lowercase_hex", "Use this key for the staging deploy: stg_" + HEX + "abcdef12", HEX),
+    ("bare_key_noun", "the key is " + "pumpkin42", "pumpkin42"),
 ]
 
 READABLE = [
-    "commit 3f786850e387550fdab836ed7e6dc881de23001b fixed it",
-    "sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
     "id 123e4567-e89b-12d3-a456-426614174000 in code",
     "see src/components/UserProfileCard2.tsx and lib/api/v2/handlers/Invoice9.ts",
     "call getUserProfileByIdentifier2024 first",
@@ -69,13 +69,16 @@ class RedactTest(unittest.TestCase):
             Path(root, ".env").write_text("DB_HOST_ALT=valueFromEnv1\nNODE_ENV=production\nAPI_TOKEN=valueFromEnv5 # rotate\n")
             Path(root, ".env.local").write_text("export REGION_X='valueFromLocal2'\n")
             Path(root, ".env.example").write_text("SAMPLE=valueFromExample3\n")
+            for folder, value in (("apps/web", "valueFromApp6"), ("node_modules/x", "valueFromDeps7")):
+                Path(root, folder).mkdir(parents=True)
+                Path(root, folder, ".env").write_text(f"APP_SECRET={value}\n")
             with mock.patch.dict(os.environ, {"NSIT_TEST_SECRET": "valueFromProcess4"}):
-                text = "a valueFromEnv1 b valueFromLocal2 c valueFromExample3 d valueFromProcess4 production valueFromEnv5"
+                text = "a valueFromEnv1 b valueFromLocal2 c valueFromExample3 d valueFromProcess4 production valueFromEnv5 valueFromApp6 valueFromDeps7"
                 out = redact.scrub(text, root)
         self.assertEqual(
             out,
             "a [REDACTED:DB_HOST_ALT] b [REDACTED:REGION_X] c valueFromExample3 d [REDACTED:NSIT_TEST_SECRET]"
-            " production [REDACTED:API_TOKEN]",
+            " production [REDACTED:API_TOKEN] [REDACTED:APP_SECRET] valueFromDeps7",
         )
 
 

@@ -14,8 +14,10 @@ SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASS|AUTH")
 PLAIN_VALUE = re.compile(r"[A-Za-z_-]+|\d+")
 KEY_NAMES = r"(?:api|access|deploy|secret|private|signing|encryption|master)[_ -]?key"
 KV_NAMES = r"(?:password|passwd|pwd|secret|token|" + KEY_NAMES + r"|auth|authorization|credentials?)"
-PROSE_NAMES = r"(?:password|passwd|pwd|token|secret|" + KEY_NAMES + r"|credentials?|auth)"
+PROSE_NAMES = r"(?:password|passwd|pwd|token|secret|" + KEY_NAMES + r"|key|credentials?|auth)"
 QUOTED = r"\"[^\"\n]*\"|'[^'\n]*'"
+ENV_SKIP_DIRS = {"node_modules", ".git"}
+ENV_MAX_DEPTH = 3
 
 
 def _redact_value(prefix: str, value: str) -> str:
@@ -67,9 +69,10 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
         (r"(?i)(\bmysql(?:dump|admin)?\b[^\n|;&]*?\s-p\s*)(?![-\s])([^\s\"']+)", _always),
         (r"(?i)(\b[A-Za-z0-9_.-]*" + KV_NAMES + r"[\"']?\s*[:=]\s*)(" + QUOTED + r"|[^\s\"',;]+)", _always),
         (
-            r"(?i)(\b" + PROSE_NAMES + r"\b\W{0,3}(?:\w+\W+){0,3}?(?:is|=|:)\s+)(" + QUOTED + r"|[^\s\"'`,;]{6,})",
+            r"(?i)(\b" + PROSE_NAMES + r"\b\W{0,3}(?:\w+\W+){0,4}?(?:is|=|:)\s+)(" + QUOTED + r"|[^\s\"'`,;]{6,})",
             _prose,
         ),
+        (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
     )
 )
 ENTROPY_CANDIDATE = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
@@ -94,25 +97,29 @@ def _high_entropy(token: str) -> bool:
 @functools.lru_cache(maxsize=8)
 def _known_values(project_root: Optional[str]) -> Dict[str, str]:
     values = {name: value for name, value in os.environ.items() if SECRET_NAME.search(name.upper())}
-    if project_root:
-        for env_file in sorted(Path(project_root).glob(".env*")):
-            if env_file.suffix in (".example", ".sample", ".template") or not env_file.is_file():
+    env_files = []
+    for folder, subdirs, files in os.walk(project_root) if project_root else ():
+        depth = len(Path(folder).relative_to(project_root).parts)
+        subdirs[:] = [d for d in subdirs if d not in ENV_SKIP_DIRS] if depth < ENV_MAX_DEPTH else []
+        env_files += [Path(folder, name) for name in files if name.startswith(".env")]
+    for env_file in sorted(env_files):
+        if env_file.suffix in (".example", ".sample", ".template") or not env_file.is_file():
+            continue
+        try:
+            lines = env_file.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            name, sep, value = line.strip().removeprefix("export ").partition("=")
+            name, value = name.strip(), value.strip()
+            if not sep or name.startswith("#"):
                 continue
-            try:
-                lines = env_file.read_text(errors="replace").splitlines()
-            except OSError:
-                continue
-            for line in lines:
-                name, sep, value = line.strip().removeprefix("export ").partition("=")
-                name, value = name.strip(), value.strip()
-                if not sep or name.startswith("#"):
-                    continue
-                if value[:1] in ("'", '"'):
-                    value = value[1:].split(value[0], 1)[0]
-                else:
-                    value = value.split(" #", 1)[0].strip()
-                if SECRET_NAME.search(name.upper()) or not PLAIN_VALUE.fullmatch(value):
-                    values[name] = value
+            if value[:1] in ("'", '"'):
+                value = value[1:].split(value[0], 1)[0]
+            else:
+                value = value.split(" #", 1)[0].strip()
+            if SECRET_NAME.search(name.upper()) or not PLAIN_VALUE.fullmatch(value):
+                values[name] = value
     return {name: value for name, value in values.items() if len(value) >= 6}
 
 

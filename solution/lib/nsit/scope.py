@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 from typing import List, Optional
 
@@ -10,7 +11,9 @@ from nsit import render, store
 
 FILE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SHOWN = "rules_shown"
-SEPARATORS = set(";|&()")
+SEPARATORS = set(";|&()`\n")
+WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "timeout", "builtin"}
+SHELLS = {"bash", "sh", "zsh", "dash"}
 
 
 def glob_match(pattern: str, rel: str) -> bool:
@@ -34,30 +37,78 @@ def regex_hit(pattern: str, text: str) -> bool:
 
 
 def rel_path(root: Path, cwd: Optional[str], path: str) -> Optional[str]:
+    full = Path(cwd or root, path).expanduser()
     try:
-        return Path(cwd or root, path).expanduser().resolve().relative_to(root).as_posix()
-    except (ValueError, OSError, RuntimeError):
-        return None
+        candidates = [full.resolve(), Path(os.path.normpath(full))]
+    except (OSError, RuntimeError):
+        candidates = [Path(os.path.normpath(full))]
+    for candidate in candidates:
+        try:
+            return candidate.relative_to(root).as_posix()
+        except ValueError:
+            continue
+    return None
 
 
 def _words(command: str) -> List[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&()`\n")
+    lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     return list(lexer)
+
+
+def _unwrap(words: List[str]) -> List[str]:
+    while words and (words[0] in WRAPPERS or re.fullmatch(r"[A-Za-z_]\w*=.*", words[0], re.S)):
+        words = words[1:]
+        while words and (words[0].startswith("-") or re.fullmatch(r"\d+[smhd]?", words[0])):
+            words = words[1:]
+    return words
 
 
 def subcommands(command: str) -> List[str]:
     try:
         words = _words(command)
     except ValueError:
-        return [part.strip() for part in re.split(r"&&|\|\||[;|&()`]|\$\(", command) if part.strip()]
+        return [part.strip() for part in re.split(r"&&|\|\||[;|&()`\n]|\$\(", command) if part.strip()]
     parts: List[List[str]] = [[]]
     for word in words:
         if set(word) <= SEPARATORS:
             parts.append([])
         elif word != "$":
             parts[-1].append(word)
-    return [" ".join(part) for part in parts if part]
+    out = []
+    for part in filter(None, map(_unwrap, parts)):
+        out.append(" ".join(part))
+        if part[0] in SHELLS and "-c" in part[:-1]:
+            out += subcommands(part[part.index("-c") + 1])
+        elif part[0] == "eval":
+            out += subcommands(" ".join(part[1:]))
+        for word in part:
+            for inner in re.findall(r"\$\(([^)]*)\)", word) + re.findall(r"`([^`]*)`", word):
+                out += subcommands(inner)
+    return out
+
+
+def write_targets(command: str) -> List[str]:
+    targets = []
+    for part in subcommands(command):
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            words = part.split()
+        redirects = [i for i, word in enumerate(words) if re.fullmatch(r"\d*>>?\|?.*", word)]
+        for index in redirects:
+            rest = re.sub(r"^\d*>>?\|?", "", words[index])
+            targets.append(rest or (words[index + 1] if index + 1 < len(words) else ""))
+        args = [word for word in words[1 : (redirects or [len(words)])[0]] if not word.startswith("-")]
+        name = words[0] if words else ""
+        if name in ("cp", "mv", "install", "ln") and args:
+            targets.append(args[-1])
+        elif name in ("tee", "touch", "truncate"):
+            targets += args
+        elif name in ("sed", "perl") and any(word.startswith("-i") for word in words):
+            targets += args[0 if "-e" in words else 1 :]
+    return [target for target in targets if target]
 
 
 def file_path(tool_input: dict) -> str:
@@ -148,7 +199,7 @@ def _rule_globs(text: str) -> List[str]:
 def why(root: Path, path: str) -> int:
     rel = rel_path(root, os.getcwd(), path)
     if rel is None:
-        print(f"nsit: {path} is outside {root}")
+        print(f"nsit: {path} is outside {root}", file=sys.stderr)
         return 1
     out = []
     rules_dir = root / ".claude" / "rules"

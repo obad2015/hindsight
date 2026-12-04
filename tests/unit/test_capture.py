@@ -48,6 +48,7 @@ PROMPTS = {
 
 def _hook(root, name, event, variant="v1", path=BIN):
     env = {**os.environ, "NSIT_NUDGE": variant, "PATH": f"{path}:{os.environ['PATH']}"}
+    env.pop("CLAUDE_PROJECT_DIR", None)
     payload = json.dumps({"cwd": str(root), "session_id": "s1", **event})
     out = subprocess.run([str(HOOK), name], input=payload, capture_output=True, text=True, env=env, timeout=30).stdout
     return json.loads(out) if out else {}
