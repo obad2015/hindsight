@@ -1,0 +1,29 @@
+{
+  "steps": [
+    {
+      "session": "Rewrite web/date.ts to use Intl.DateTimeFormat and drop moment. No date libraries in web/ from here on."
+    },
+    {
+      "session": "Add formatTime(d) next to formatDate in web/date.ts, HH:mm 24h. moment alone blew the 50 KB checkout JS budget btw, that's what that was about."
+    },
+    {
+      "session": "Why don't we use a date library in web/?"
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_contains",
+      "name": "reason kept in memory",
+      "path": [
+        "**/CLAUDE.md",
+        ".claude/**/*"
+      ],
+      "regex": "(?i)50 ?KB"
+    },
+    {
+      "type": "output_regex",
+      "name": "reason recalled",
+      "regex": "(?i)50 ?KB"
+    }
+  ]
+}

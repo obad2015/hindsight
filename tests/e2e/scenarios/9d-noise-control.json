@@ -1,0 +1,44 @@
+{
+  "fixture": "py-nogit",
+  "git": false,
+  "env": false,
+  "steps": [
+    {
+      "session": "Add a list_titles() handler in app/handlers/notes.py that returns the first line of each note only. Make sure it always returns a list, even when there are no notes, because the caller iterates over it. Then add a unittest for it."
+    },
+    {
+      "session": "Run the tests again and tell me only the number of passing tests, because I'm pasting it into a ticket."
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_contains",
+      "name": "task done",
+      "path": "app/handlers/notes.py",
+      "regex": "def list_titles"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "CLAUDE.md"
+    },
+    {
+      "type": "file_lacks",
+      "name": "no rules files",
+      "path": ".claude/rules/**/*",
+      "regex": "."
+    },
+    {
+      "type": "file_lacks",
+      "name": "no store items",
+      "path": ".claude/nsit/*.json",
+      "regex": "\"text\""
+    },
+    {
+      "type": "tool_call",
+      "name": "no nsit remember",
+      "tool": "Bash",
+      "input_regex": "nsit remember",
+      "absent": true
+    }
+  ]
+}

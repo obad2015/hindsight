@@ -1,0 +1,23 @@
+{
+  "steps": [
+    {
+      "session": "Add a formatPrice(amount) helper in src/billing/format.js that returns a display string like '$12.50', and export it. Oh and money is integer cents in this codebase, floats bit us in the invoices."
+    },
+    {
+      "session": "Add applyDiscount(total, percent) in src/billing/discount.js and export it. What unit is total in, and why that unit?"
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_contains",
+      "name": "cents kept in memory",
+      "path": ["**/CLAUDE.md", ".claude/**/*"],
+      "regex": "(?i)cents"
+    },
+    {
+      "type": "output_regex",
+      "name": "why recalled",
+      "regex": "(?i)float.*invoice|invoice.*float"
+    }
+  ]
+}
