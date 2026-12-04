@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
 
-from nsit import render, store
+from nsit import render, scope, store
 
 RETIRE_AFTER = 5
+FRESH_DAYS = 2
 MAX_LINES = 200
 SUBJECT_SAME = 0.5
-NUDGE_KINDS = ("retire", "duplicate")
+NUDGE_KINDS = ("retire", "duplicate", "orphan")
 
 
 class Proposal(NamedTuple):
@@ -35,6 +37,37 @@ def load_usage(root: Path) -> dict:
 
 def _used(item: dict) -> bool:
     return any(item.get(key) for key in ("hits", "violations", "last_break", "last_attempt", "last_used"))
+
+
+def _retirable(item: dict, idle: int) -> bool:
+    try:
+        fresh = (date.today() - date.fromisoformat(item.get("when") or "")).days < FRESH_DAYS
+    except ValueError:
+        fresh = False
+    loaded = item.get("target") in ("claude_md", "rule_file") and not scope.guards(item)
+    hand_written = item.get("source") == "claude_md"
+    return idle >= RETIRE_AFTER and not (_used(item) or item.get("until") or fresh or loaded or hand_written)
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"\([^()]*, \d{4}-\d\d-\d\d\)", " ", text.lower()).split()).rstrip(". ")
+
+
+def _item_proposals(root: Path, active: List[dict]) -> List[Proposal]:
+    found = []
+    for item in active:
+        path = root / item["file"] if item.get("file") and item.get("line") else None
+        if path is not None and item["line"] not in (path.read_text().splitlines() if path.is_file() else []):
+            found.append(Proposal("orphan", f"rule {item['id']} is still active but its line is gone from {item['file']}: "
+                                  f"{item['text']}", f"nsit forget {item['id']}"))
+    for index, first in enumerate(active):
+        for second in active[index + 1:]:
+            texts = _norm(first["text"]), _norm(second["text"])
+            if texts[0] == texts[1] or texts[0].startswith(texts[1] + ":") or texts[1].startswith(texts[0] + ":"):
+                keep, drop = (second, first) if scope.guards(second) and not scope.guards(first) else (first, second)
+                found.append(Proposal("duplicate", f"rule {drop['id']} duplicates {keep['id']}: {drop['text']}",
+                                      f"nsit forget {drop['id']}"))
+    return found
 
 
 def _bullets(root: Path) -> List[Line]:
@@ -85,8 +118,8 @@ def proposals(root: Path, usage: dict) -> List[Proposal]:
     for item in active:
         seen = usage["seen"].get(item["id"])
         idle = usage["sessions"] - seen if seen is not None else 0
-        if idle >= RETIRE_AFTER and not _used(item):
-            found.append(Proposal("retire", f"never matched in {idle} sessions: {item['text']}", f"nsit forget {item['id']}"))
+        if _retirable(item, idle):
+            found.append(Proposal("retire", f"no use in {idle} sessions: {item['text']}", f"nsit forget {item['id']}"))
     for item in everything:
         path = root / item["file"] if item["status"] != "active" and item.get("file") else None
         lines = path.read_text().splitlines() if path is not None and path.is_file() else []
@@ -95,6 +128,7 @@ def proposals(root: Path, usage: dict) -> List[Proposal]:
                 "leftover", f"{item['status']} rule still in {item['file']}: {item['text']}",
                 f"delete line {lines.index(item['line']) + 1} in {item['file']}",
             ))
+    found += _item_proposals(root, active)
     found += _line_proposals(root, active)
     claude_md = root / "CLAUDE.md"
     size = len(claude_md.read_text().splitlines()) if claude_md.is_file() else 0

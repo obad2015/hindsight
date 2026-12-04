@@ -7,9 +7,9 @@ import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
-from nsit import redact, scope, store
+from nsit import redact, render, scope, store
 
 PROHIBIT = re.compile(r"(?i)\b(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)")
 SURE_PATH = re.compile(
@@ -22,6 +22,27 @@ USER_DONE = "user_said_done"
 TOUCHED = "rules_touched"
 PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
 LITERAL_ARGS = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"(?:[^"$`\\]|\\[$`"\\])*")*""")
+BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
+EVERY_FILE = re.compile(r"\*\*|\*(?:\.(?:[jt]sx?|mjs|cjs|py|go|rs|rb|java|kt|swift|c|cc|cpp|h|cs|php|vue|svelte|s?css|html))?")
+DENY_SHOWN = 2
+
+
+def _expand(pattern: str) -> List[str]:
+    found = BRACE.search(pattern)
+    if not found:
+        return [pattern]
+    return [glob for alt in found.group(1).split(",") for glob in _expand(pattern[: found.start()] + alt + pattern[found.end():])]
+
+
+def _glob_match(pattern: str, rel: str) -> bool:
+    return any(scope.glob_match(glob, rel) for glob in _expand(pattern))
+
+
+def _every_file(pattern: str) -> Optional[str]:
+    for glob in _expand(pattern):
+        if EVERY_FILE.fullmatch(re.sub(r"^(?:\./)?(?:\*\*/)+", "", glob.strip())):
+            return glob
+    return None
 
 
 def suggest_matcher(text: str) -> Optional[dict]:
@@ -41,7 +62,7 @@ def _hits(matcher: dict, root: Path, event: dict) -> bool:
     paths = [scope.file_path(tool_input)] if tool in scope.FILE_TOOLS else scope.write_targets(command) if tool == "Bash" else []
     for path in filter(None, paths):
         rel = scope.rel_path(root, event.get("cwd"), path)
-        if rel is not None and scope.glob_match(matcher["match"], rel + "/" * (root / rel).is_dir()):
+        if rel is not None and _glob_match(matcher["match"], rel + "/" * (root / rel).is_dir()):
             return True
     return False
 
@@ -54,7 +75,7 @@ def _parse(argv: list):
     from nsit import cli
 
     try:
-        with contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             return cli._parser().parse_args(argv)
     except SystemExit:
         return None
@@ -117,17 +138,19 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             return gate
     reasons, notes, lifts, broken, attempted = [], [], [], [], []
     for item in ctx.memory["items"]:
-        if item["status"] != "active" or not any(_hits(m, ctx.root, event) for m in scope.guards(item)):
+        hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, event)]
+        if item["status"] != "active" or not hit:
             continue
+        specific = max(len(re.sub(r"[*?{}]", "", match)) for match in hit)
         breaks = item.get("violations", 0)
         if _blocking(item):
-            reasons.append(f"never-say-it-twice: {scope.describe(item)}. Blocked: do it the way the rule says instead.")
+            reasons.append((specific, f"never-say-it-twice: {scope.describe(item)}. Blocked: do it the way the rule says instead."))
             lifts.append(
                 f"never-say-it-twice blocked {event.get('tool_name')} by rule {item['id']} ({item['text']}), "
                 f"broken {breaks} times before. To lift it, ask Claude to relax rule {item['id']}."
             )
         elif scope.first_time(ctx.state, item["id"]):
-            reasons.append(scope.deny_reason(item))
+            reasons.append((specific, scope.deny_reason(item)))
             attempted.append(item)
         else:
             broken.append(item)
@@ -139,7 +162,10 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         store.update(ctx.root, item["id"], last_attempt=now)
     if reasons:
         lift = {"systemMessage": "\n".join(lifts)} if lifts else {}
-        return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(reasons), **lift}
+        shown = [reason for _, reason in sorted(reasons, key=lambda pair: -pair[0])[:DENY_SHOWN]]
+        target = scope.file_path(event.get("tool_input") or {}) or "<path>"
+        shown += [f"+{len(reasons) - DENY_SHOWN} more (nsit why {target})"] * (len(reasons) > DENY_SHOWN)
+        return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(shown), **lift}
     for item in broken:
         breaks = item.get("violations", 0) + 1
         store.update(ctx.root, item["id"], violations=breaks, last_break=now)
@@ -179,20 +205,33 @@ def _named(item: dict, prompt: str) -> bool:
             hit = any(scope.regex_hit(matcher["match"], command) for command in commands)
         else:
             hit = matcher["match"] in prompt if "/" not in matcher["match"] else any(
-                scope.glob_match(matcher["match"], path + end) for path in paths if path for end in ("", "/"))
+                _glob_match(matcher["match"], path + end) for path in paths if path for end in ("", "/"))
         if hit:
             return True
     return False
 
 
+def _bare(line: str) -> str:
+    return render.MANAGED_SUFFIX.sub("", render.BULLET.sub("", line.strip()).strip()).strip()
+
+
 def _claude_md_line(root: Path, rule: str) -> str:
-    rule = rule.strip().removeprefix("- ").strip()
+    rule = _bare(rule)
     claude_md = root / "CLAUDE.md"
     for line in claude_md.read_text().splitlines() if claude_md.exists() else ():
-        text = line.strip().removeprefix("- ").strip()
+        text = _bare(line)
         if text and rule.lower() in text.lower():
             return text
     return rule
+
+
+def _existing(root: Path, text: str) -> Optional[dict]:
+    wanted = text.rstrip(".").lower()
+    for item in store.list(root):
+        known = item["text"].rstrip(".").lower()
+        if wanted == known or wanted.startswith(known + ":"):
+            return item
+    return None
 
 
 def _usage_error(message: str) -> int:
@@ -219,6 +258,10 @@ def cli_enforce(root: Path, args) -> int:
         re.compile(regex or "")
     except re.error as error:
         return _usage_error(f"--regex is not a valid regex: {error}")
+    broad = _every_file(glob) if glob and args.level == "block" else None
+    if broad:
+        return _usage_error(f"not enforced: '{broad}' matches every such file in the project, so a block would stop all "
+                            "those edits; scope it to a directory (e.g. 'apps/web/**/*.tsx') or use --level remind")
     if glob and glob.startswith("/"):
         try:
             glob = Path(glob).relative_to(root).as_posix()
@@ -227,8 +270,10 @@ def cli_enforce(root: Path, args) -> int:
     matchers = [{"tool": "Edit", "match": glob, "level": args.level}] if file_tools else []
     matchers += [{"tool": "Bash", "match": regex, "level": args.level}] if regex and "Bash" in tools else []
     with store.locked(root):
+        text = _claude_md_line(root, args.rule) if not args.item else ""
+        args.item = args.item or (_existing(root, text) or {}).get("id")
         if not args.item:
-            rule = {"text": _claude_md_line(root, args.rule), "who": store.who(root), "kind": "rule", "source": "claude_md"}
+            rule = {"text": text, "who": store.who(root), "kind": "rule", "source": "claude_md"}
             added = store.add(root, rule)
             if added is None:
                 return _usage_error("not enforced, the rule text looks like a secret")

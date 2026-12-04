@@ -18,6 +18,10 @@ CAUSE = re.compile(
     r"missing script|no rule to make target|unknown (?:command|option)|use \S+ instead|see the (?:makefile|readme))"
 )
 ASSERTION = re.compile(r"(?i)assertionerror|\bassert(?:ion)?\b.*(?:failed|expected)|\bexpected\b.*\b(?:received|got|but)\b|^\s*\d+ failed\b", re.M)
+PROJECT_SCRIPT = re.compile(
+    r"^(?:(?:npm|pnpm|yarn|bun)\s+run(?:-script)?\s+|node\s+(?:\./)?scripts/|\./scripts/|make\s+|python3?\s+-m\s+)"
+    r"(?!\S*(?:test|spec|jest|pytest))\S"
+)
 PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|npm ERR!|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 
@@ -91,11 +95,13 @@ def _learn_command(root: Path, bad: str, good: str) -> str:
     return f"`{command} --replace {shlex.quote(found)}` (drop --replace if that line did not lead to the failing command)"
 
 
-def _record(ctx, command: str, error: str) -> Optional[dict]:
+def _record(ctx, command: str, error: str, script: bool = False) -> Optional[dict]:
     failures = ctx.state.setdefault("failures", [])
-    if "--exit-code" in command.split() or not _learnable(error) or any(failure["cmd"] == command for failure in failures):
+    named = _learnable(error)
+    script_error = script and bool(_first_error_line(error)) and not ASSERTION.search(error)
+    if "--exit-code" in command.split() or not (named or script_error) or any(failure["cmd"] == command for failure in failures):
         return None
-    failures.append({"cmd": command, "error": redact.scrub(_first_error_line(error), str(ctx.root))})
+    failures.append({"cmd": command, "error": redact.scrub(_first_error_line(error), str(ctx.root)), "named": named})
     del failures[:-10]
     return {"additionalContext": (
         "never-say-it-twice: this command failed. Once you find the working way, record it: "
@@ -107,7 +113,9 @@ def _on_failure(event: dict, ctx) -> Optional[dict]:
     if event.get("tool_name") != "Bash" or event.get("is_interrupt"):
         return None
     parts = _parts(_normalize((event.get("tool_input") or {}).get("command") or "", ctx.root))
-    return _record(ctx, parts[-1], str(event.get("error") or "")) if parts and _runner(parts[-1]) else None
+    if not parts or not _runner(parts[-1]):
+        return None
+    return _record(ctx, parts[-1], str(event.get("error") or ""), bool(PROJECT_SCRIPT.match(parts[-1])))
 
 
 def _on_success(event: dict, ctx) -> Optional[dict]:
@@ -126,7 +134,7 @@ def _on_success(event: dict, ctx) -> Optional[dict]:
         return _record(ctx, parts[-1], output)
     if ctx.state.get("learned") or ctx.state.get("pair"):
         return None
-    for failed in reversed(ctx.state.get("failures", [])):
+    for failed in reversed([failure for failure in ctx.state.get("failures", []) if failure.get("named", True)]):
         good = next((part for part in parts if same_goal(failed["cmd"], part)), None)
         if good:
             ctx.state["pair"] = {"bad": failed["cmd"], "good": good, "error": failed["error"]}

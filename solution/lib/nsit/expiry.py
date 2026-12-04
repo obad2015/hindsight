@@ -14,6 +14,14 @@ FILLER = {"branch", "merged", "merge", "landed", "lands", "done", "the", "until"
 NO_GIT = "git unavailable: end it with `nsit expire <id>`"
 
 
+def date_warning(arg: str) -> Optional[str]:
+    try:
+        until = date.fromisoformat(arg.strip())
+    except ValueError:
+        return f"until date {arg!r} is not YYYY-MM-DD, so it never expires"
+    return f"until date {arg} is already past, so it expires at the next session start" if until <= date.today() else None
+
+
 def _git(root: Path, *args: str) -> Optional[str]:
     try:
         done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=2)
