@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
+from pathlib import Path
 from typing import List, Optional
 
 from nsit import cli, redact, store
@@ -12,7 +14,7 @@ REMEMBER = (
     "[--until-type date|branch_merged|path_exists|path_absent|manual --until-arg \"<value>\"] "
     '[--replace "<exact conflicting line>"]'
 )
-STANDING = f"""never-say-it-twice keeps this project's decisions as memory through the `nsit` CLI (on PATH, pre-approved).
+STANDING = f"""never-say-it-twice keeps this project's decisions as memory through the `nsit` CLI (on PATH; remember, list, why, learn are pre-approved).
 - When the user states a decision, convention, preference, a "from now on" rule or the reason behind a habit, it is recorded once with: {REMEMBER}
 - A rule for one folder or file type takes --scope-paths and lands in .claude/rules/, not root CLAUDE.md. A temporary rule takes --until-type.
 - When a CLAUDE.md line already says something this contradicts or updates, that exact line goes to --replace, so no contradiction is appended.
@@ -20,42 +22,38 @@ STANDING = f"""never-say-it-twice keeps this project's decisions as memory throu
 - `nsit list` shows kept items; `nsit expire <id>` ends one whose condition is met."""
 MAX_BRIEF_ITEMS = 8
 SECRET_REASON = "this would store a secret in project memory; record only the variable name/location"
-GUARDED_NAMES = ("CLAUDE.md", "CLAUDE.local.md")
+GUARDED_NAMES = ("claude.md", "claude.local.md", "agents.md")
 GUARDED_DIRS = ("/.claude/rules/", "/.claude/nsit/")
 WRITE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
-UNSAFE_SHELL = set(";&|<>\n")
+AUTO_ALLOW = ("remember", "list", "why", "learn")
+PLAIN_ARG = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*")*""")
+OWN_NSIT = Path(__file__).resolve().parents[2] / "bin" / "nsit"
 
 CHITCHAT = re.compile(r"\b(?:never ?mind|don['’]?t worry|no worries|don['’]?t bother)\b", re.I)
-CORRECTION = re.compile(r"\b(?:again|I told you|I said|we said|stop doing|how many times|keeps)\b", re.I)
+CORRECTION = re.compile(
+    r"\b(?:I told you|I (?:already )?said|we said|how many times|again,? (?:I|we) (?:said|told)|"
+    r"(?:keeps?|stop) (?:doing|using|adding|putting|ignoring|forgetting)|"
+    r"you (?:did|used|added|broke|edited|changed|touched|ignored)\b.*\bagain)\b",
+    re.I,
+)
 DONE = re.compile(
     r"\b(?:merged|landed|shipped|is over|done with|no longer|finished|freeze (?:is |has been |was )?lifted)\b", re.I
 )
+CONDITION_CLAUSE = re.compile(r"\b(?:until|till|unless|once)\b.*", re.I)
 DECISION = re.compile(
-    r"\b(?:always|never|don['’]?t|do not|from now on|we use|instead of|prefer|prefers|switched to|moved to|"
-    r"any ?more|only|because|the reason|remember|keep in mind|heads up|until|leave (?:\S+ ){1,4}?alone)\b",
+    r"\b(?:always|never|ever|from now on|going forward|prefer|prefers|switched to|moved to|migrated to|any ?more|"
+    r"only(?=[.!]?$)|we (?:don['’]?t |do not |never |always )?(?:use|log|test|build|deploy|pin|run|write|format|keep|put)|"
+    r"that['’]?s why|which is why|the reason (?:is|we|being)|remember|keep in mind|heads up|fyi|reminder|"
+    r"no exceptions|until|till|turf|owns|owner of|ask \w+ before|leave (?:\S+ ){1,4}?alone)\b",
     re.I,
 )
+HIGH_PRECISION = re.compile(r"\b(?:from now on|always|never|we use|until|till)\b", re.I)
 BECAUSE = re.compile(r"\b(?:because|since|the reason (?:is|being))\b\s*(.+)", re.I)
 
 
 def nsit_argv(command: str) -> Optional[List[str]]:
-    quote = ""
-    index = 0
-    while index < len(command):
-        char = command[index]
-        if char == "\\" and quote != "'":
-            index += 2
-            continue
-        if quote:
-            if char == quote:
-                quote = ""
-            elif quote == '"' and (char == "`" or command.startswith("$(", index)):
-                return None
-        elif char in "'\"":
-            quote = char
-        elif char in UNSAFE_SHELL or char == "`" or command.startswith("$(", index):
-            return None
-        index += 1
+    if not PLAIN_ARG.fullmatch(command):
+        return None
     try:
         argv = shlex.split(command)
     except ValueError:
@@ -93,24 +91,34 @@ def _first_hit(pattern: "re.Pattern[str]", sentences: List[str]) -> str:
     return next((sentence for sentence in sentences if pattern.search(sentence)), "")
 
 
+def _own_nsit() -> bool:
+    # hook PATH lacks plugin bin/; reject only a shadowing nsit
+    found = shutil.which("nsit")
+    return found is None or Path(found).resolve() == OWN_NSIT
+
+
 def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
     variant = os.environ.get("NSIT_NUDGE", "v1")
     if variant == "v2":
         return None
     prompt = CHITCHAT.sub(" ", event.get("prompt") or "")
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", prompt) if s.strip() and not s.strip().endswith("?")]
-    correction, done, decision = (_first_hit(p, sentences) for p in (CORRECTION, DONE, DECISION))
+    every = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", prompt) if s.strip()]
+    sentences = [s for s in every if not s.endswith("?")]
+    correction = _first_hit(CORRECTION, every)
+    decision = _first_hit(DECISION, sentences)
+    done = next((s for s in sentences if DONE.search(CONDITION_CLAUSE.sub("", s))), "")
     nudges = []
     if correction:
         nudges.append(
-            f'never-say-it-twice: the user is correcting a repeat ("{correction[:160]}"). The broken rule is a CLAUDE.md '
+            f'never-say-it-twice: if "{correction[:160]}" corrects a repeated mistake, the broken rule is a CLAUDE.md '
             "line or an `nsit list` item (if none exists, nsit remember it first); it gets enforced with: "
             "nsit enforce --rule \"<line>\" --tool Edit|Write|Bash --match '<glob or regex>' --level block"
         )
     elif decision:
         nudges.append(
-            f'never-say-it-twice: the user said "{decision[:160]}". If that is a lasting decision, convention or '
-            f"preference (not a one-off request), it is recorded before continuing with: {REMEMBER}"
+            f'never-say-it-twice: if "{decision[:160]}" states a lasting project decision, convention, ownership or '
+            f"preference (not a one-off request), it is recorded before continuing with: {REMEMBER}. "
+            "If a CLAUDE.md line says otherwise, that exact line goes to --replace."
         )
     if done:
         conditional = [_item_line(item) for item in _store_items(ctx)[:MAX_BRIEF_ITEMS]]
@@ -119,7 +127,7 @@ def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
             f'never-say-it-twice: the user said "{done[:160]}". If that meets the condition of a kept rule, it ends '
             f"with `nsit expire <id>`. Active temporary rules:\n{listing}"
         )
-    if variant == "v3" and decision and not correction:
+    if variant == "v3" and HIGH_PRECISION.search(decision) and not correction:
         because = BECAUSE.search(prompt)
         ctx.state["pending"] = {"text": decision[:160], "why": because.group(1)[:160] if because else ""}
     return {"additionalContext": "\n\n".join(nudges)} if nudges else None
@@ -131,14 +139,15 @@ def _pre_tool_use(event: dict, ctx) -> Optional[dict]:
     deny = {"permissionDecision": "deny", "permissionDecisionReason": SECRET_REASON}
     if tool == "Bash":
         argv = nsit_argv(tool_input.get("command") or "")
-        if argv is None:
+        if argv is None or argv[1] not in AUTO_ALLOW or not _own_nsit():
             return None
-        if argv[1] == "remember" and _has_secret(" ".join(argv), ctx):
+        if _has_secret(" ".join(argv), ctx):
             return deny
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice memory CLI"}
     if tool not in WRITE_TOOLS:
         return None
-    path = "/" + str(tool_input.get("file_path") or tool_input.get("notebook_path") or "").replace("\\", "/")
+    raw = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+    path = os.path.realpath(os.path.join(ctx.root, raw)).replace("\\", "/").lower()
     if path.rsplit("/", 1)[-1] not in GUARDED_NAMES and not any(part in path for part in GUARDED_DIRS):
         return None
     edits = tool_input.get("edits") or [tool_input]
@@ -152,12 +161,12 @@ def _post_tool_use(event: dict, ctx) -> Optional[dict]:
     argv = nsit_argv((event.get("tool_input") or {}).get("command") or "")
     if argv is None:
         return None
-    ctx.state.pop("pending", None)
     response = event.get("tool_response")
     stdout = response.get("stdout") or "" if isinstance(response, dict) else str(response or "")
     kept = re.search(r"remembered \w+ in (.+?)(?:: | \(store only\))", stdout)
     if argv[1] != "remember" or not kept:
         return None
+    ctx.state.pop("pending", None)
     try:
         args = cli._parser().parse_args(argv[1:])
     except SystemExit:

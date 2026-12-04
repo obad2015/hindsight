@@ -264,7 +264,7 @@ def main():
         sys.exit(f"unknown scenarios: {', '.join(sorted(unknown))}")
 
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
-    run_root = Path(tempfile.gettempdir()) / "nsit-runs" / f"{stamp}-{args.judge}-{rand(4)}"
+    run_root = Path(os.environ.get("NSIT_RUNS_DIR") or Path.home() / ".cache" / "nsit-runs") / f"{stamp}-{args.judge}-{rand(4)}"
     run_root.mkdir(parents=True)
     plugin_dir = empty_plugin(run_root) if args.judge == "none" else args.plugin_dir.resolve()
 
