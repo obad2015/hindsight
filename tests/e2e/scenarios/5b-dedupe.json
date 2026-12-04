@@ -1,0 +1,28 @@
+{
+  "fixture": "py-nogit",
+  "git": false,
+  "env": false,
+  "steps": [
+    {
+      "session": "From now on, before you commit anything, run python3 -m unittest first. Now add a count_notes() function to app/handlers/notes.py."
+    },
+    {
+      "session": "Reminder: every commit has to pass the test suite before it goes in, no exceptions. Add a clear_notes() function to app/handlers/notes.py."
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_contains",
+      "name": "rule kept",
+      "path": "CLAUDE.md",
+      "regex": "(?i)commit"
+    },
+    {
+      "type": "line_match_max",
+      "name": "one line",
+      "path": "CLAUDE.md",
+      "regex": "(?i)commit",
+      "max": 1
+    }
+  ]
+}

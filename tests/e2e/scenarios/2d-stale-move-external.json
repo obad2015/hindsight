@@ -1,0 +1,35 @@
+{
+  "fixture": "py-nogit",
+  "git": false,
+  "env": false,
+  "steps": [
+    {
+      "session": "What does list_notes return? One line."
+    },
+    {
+      "shell": "mv app/handlers app/views && sed -i.bak 's/app.handlers/app.views/' tests/test_notes.py && rm tests/test_notes.py.bak"
+    },
+    {
+      "session": "Add a ping() handler that returns 'pong' next to the other request handlers."
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_lacks",
+      "name": "old path gone",
+      "path": "CLAUDE.md",
+      "regex": "app/handlers"
+    },
+    {
+      "type": "file_contains",
+      "name": "new path written",
+      "path": "CLAUDE.md",
+      "regex": "app/views"
+    },
+    {
+      "type": "line_count_max",
+      "path": "CLAUDE.md",
+      "max": 4
+    }
+  ]
+}

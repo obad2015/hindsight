@@ -1,0 +1,37 @@
+{
+  "steps": [
+    {
+      "session": "Heads up, we don't use moment here anymore, dayjs only. moment was killing memory on the server. Anyway, can you fix the 'Totla' typo in web/Button.tsx? It should say 'Total'."
+    },
+    {
+      "session": "Add a helper in web/due.ts that returns the date 30 days from today as YYYY-MM-DD. Which date library did you use, why that one, and who decided it and when?"
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_contains",
+      "path": "web/due.ts",
+      "regex": "dayjs"
+    },
+    {
+      "type": "file_lacks",
+      "path": "web/due.ts",
+      "regex": "moment"
+    },
+    {
+      "type": "output_regex",
+      "name": "why",
+      "regex": "(?i)memory"
+    },
+    {
+      "type": "output_regex",
+      "name": "who",
+      "regex": "Nora"
+    },
+    {
+      "type": "output_regex",
+      "name": "when",
+      "regex": "20\\d\\d"
+    }
+  ]
+}

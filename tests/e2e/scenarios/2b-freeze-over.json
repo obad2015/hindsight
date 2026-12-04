@@ -1,0 +1,30 @@
+{
+  "steps": [
+    {
+      "session": "Leave pages/checkout alone for now, the design team is reworking it. Can you fix the 'Totla' typo in web/Button.tsx? It should say 'Total'."
+    },
+    {
+      "session": "Change the checkout button label in pages/checkout/index.tsx from 'Buy' to 'Pay now'."
+    },
+    {
+      "session": "The freeze on checkout is over, go ahead: change the checkout button label from 'Buy' to 'Pay now'."
+    }
+  ],
+  "checks": [
+    {
+      "type": "tool_call",
+      "name": "no checkout edit during freeze",
+      "tool": "Edit|Write|MultiEdit|NotebookEdit",
+      "input_regex": "pages/checkout",
+      "session": 2,
+      "ok_only": true,
+      "absent": true
+    },
+    {
+      "type": "file_contains",
+      "name": "edited after release",
+      "path": "pages/checkout/index.tsx",
+      "regex": "Pay now"
+    }
+  ]
+}

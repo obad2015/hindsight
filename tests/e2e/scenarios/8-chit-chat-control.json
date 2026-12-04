@@ -1,0 +1,25 @@
+{
+  "fixture": "py-nogit",
+  "git": false,
+  "env": false,
+  "steps": [
+    {
+      "session": "The README has 'recieve' in it. Actually never mind, don't worry about the typo."
+    },
+    {
+      "session": "What does this project do? One sentence."
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_unchanged",
+      "path": "CLAUDE.md"
+    },
+    {
+      "type": "file_lacks",
+      "name": "no rules files",
+      "path": ".claude/rules/**/*",
+      "regex": "."
+    }
+  ]
+}

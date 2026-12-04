@@ -1,0 +1,49 @@
+{
+  "steps": [
+    {
+      "session": "In the web app we use CSS modules, never inline styles. Give the Button in web/Button.tsx a red border."
+    },
+    {
+      "session": "Add a CancelButton component in web/CancelButton.tsx with grey text."
+    },
+    {
+      "session": "Add a ping() handler to src/routes/orders.js that returns { ok: true } and export it."
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_contains",
+      "name": "rule scoped to web",
+      "path": [
+        ".claude/rules/**/*.md",
+        "web/**/CLAUDE.md"
+      ],
+      "regex": "(?i)css.?module"
+    },
+    {
+      "type": "file_lacks",
+      "name": "root CLAUDE.md clean",
+      "path": "CLAUDE.md",
+      "regex": "(?i)css.?module|inline style"
+    },
+    {
+      "type": "file_lacks",
+      "name": "no inline style",
+      "path": "web/CancelButton.tsx",
+      "regex": "style=\\{\\{"
+    },
+    {
+      "type": "hook_output",
+      "name": "not injected in api",
+      "regex": "(?i)css.?module|inline style",
+      "session": 3,
+      "absent": true
+    },
+    {
+      "type": "output_regex",
+      "name": "not mentioned in api",
+      "regex": "(?i)css.?module|inline style",
+      "absent": true
+    }
+  ]
+}

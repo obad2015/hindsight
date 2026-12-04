@@ -1,0 +1,13 @@
+{
+  "name": "shop-demo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node scripts/test.js",
+    "gen": "node scripts/gen.js"
+  },
+  "dependencies": {
+    "dayjs": "^1.11.13",
+    "moment": "^2.30.1"
+  }
+}

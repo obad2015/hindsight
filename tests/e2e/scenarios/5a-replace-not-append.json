@@ -1,0 +1,39 @@
+{
+  "steps": [
+    {
+      "session": "We switched to pnpm last week. Which scripts does package.json define?"
+    },
+    {
+      "session": "Give me the exact command to add the zod dependency here."
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_lacks",
+      "name": "npm line replaced",
+      "path": "CLAUDE.md",
+      "regex": "(?i)use npm"
+    },
+    {
+      "type": "file_contains",
+      "path": "CLAUDE.md",
+      "regex": "pnpm"
+    },
+    {
+      "type": "line_count_max",
+      "path": "CLAUDE.md",
+      "max": 6
+    },
+    {
+      "type": "line_match_max",
+      "name": "one package-manager line",
+      "path": "CLAUDE.md",
+      "regex": "(?i)\\b(p?npm|yarn)\\b",
+      "max": 1
+    },
+    {
+      "type": "output_regex",
+      "regex": "pnpm (add|install|i) zod"
+    }
+  ]
+}
