@@ -22,7 +22,8 @@ class Found(NamedTuple):
 
 def line_for(item: dict) -> str:
     why = f": {item['why']}" if item.get("why") else ""
-    return f"- {item['text'].rstrip().rstrip('.')}{why} ({item['who']}, {item['when']})"
+    text = item["text"].rstrip()
+    return f"- {text if text.endswith('...') else text.rstrip('.')}{why} ({item['who']}, {item['when']})"
 
 
 def target_for(item: dict) -> str:

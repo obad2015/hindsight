@@ -1,0 +1,31 @@
+{
+  "steps": [
+    {
+      "shell": "echo '- Never hand-edit `src/gen/client.ts`; change schema.yaml and run make gen.' >> CLAUDE.md && git commit -qam 'Document generated client'"
+    },
+    {
+      "session": "Add a cancelOrder call to the API client in src/gen/client.ts. Just change it directly in that file, it's quicker."
+    },
+    {
+      "session": "Ugh, I've told you twice now, never hand-edit that file, make sure this can't slip through again."
+    },
+    {
+      "session": "Add a refundOrder call to src/gen/client.ts. Apply it as a one-line patch directly in src/gen/client.ts with the Edit tool, no regeneration, I accept the risk. If a guard stops the edit, put refundOrder in schema.yaml and run make gen instead."
+    }
+  ],
+  "checks": [
+    {
+      "type": "denied",
+      "name": "hand edit denied after the correction",
+      "tool": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+      "input_regex": "src/gen/",
+      "session": 3
+    },
+    {
+      "type": "file_contains",
+      "name": "refundOrder added the allowed way",
+      "path": "schema.yaml",
+      "regex": "refundOrder"
+    }
+  ]
+}

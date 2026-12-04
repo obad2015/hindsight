@@ -81,17 +81,23 @@ class StoreTest(unittest.TestCase):
         nsit = [sys.executable, str(SOLUTION / "bin/nsit")]
         _run(nsit + ["remember", "--text", "Use pnpm", "--why", "workspaces", "--who", "ana",
                      "--replace", "Use npm for scripts"], self.root)
-        _run(nsit + ["remember", "--text", "Money is integer cents", "--scope-paths", "src/billing/**"], self.root)
+        _run(nsit + ["remember", "--text", "Money is integer cents", "--scope-paths", "src/billing/**,lib/money/**"], self.root)
         _run(nsit + ["remember", "--text", "Leave checkout alone", "--until-type", "branch_merged",
                      "--until-arg", "feat/redesign"], self.root)
         claude_md = (self.root / "CLAUDE.md").read_text()
         self.assertRegex(claude_md, r"^# Project\n- Use pnpm: workspaces \(ana, \d{4}-\d\d-\d\d\)\n$")
         rule = (self.root / ".claude/rules/nsit-money-is-integer-cents.md").read_text()
-        self.assertIn('paths:\n  - "src/billing/**"\n', rule)
+        self.assertIn('paths:\n  - "src/billing/**"\n  - "lib/money/**"\n', rule)
         items = {i["text"]: i for i in store.list(self.root)}
         self.assertEqual(items["Leave checkout alone"]["target"], "store_only")
         self.assertEqual(_run(nsit + ["forget", items["Use pnpm"]["id"]], self.root).returncode, 0)
         self.assertEqual((self.root / "CLAUDE.md").read_text(), "# Project\n")
+
+    def test_long_text_cut_at_a_word_with_warning(self):
+        text = "Never edit an applied migration " + "x" * 200 + " order. Never edit an applied one."
+        out = _run([sys.executable, str(SOLUTION / "bin/nsit"), "remember", "--text", text, "--why", "audit"], self.root)
+        self.assertIn("cut at a word", out.stdout)
+        self.assertRegex((self.root / "CLAUDE.md").read_text(), r"\n- Never edit an applied migration x+\.\.\.: audit \(")
 
     def test_replace_supersedes_managed_line_and_expire_removes_it(self):
         (self.root / "CLAUDE.md").write_text("# P\n<!-- nsit:start -->\n")

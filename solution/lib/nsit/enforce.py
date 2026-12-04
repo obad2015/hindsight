@@ -17,6 +17,8 @@ SURE_PATH = re.compile(
 LIFT = re.compile(r"(?i)\b(?:relax|lift|unblock|allow|forget|remove the rule)")
 LIFT_CMD = re.compile(r"(?:^|[\s/])nsit\s+(relax|forget|expire|enforce)\b(.*)")
 USER_LIFT = "user_asked_lift"
+USER_DONE = "user_said_done"
+PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*|[\w*-]+\.[A-Za-z]\w*")
 LITERAL_ARGS = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"(?:[^"$`\\]|\\[$`"\\])*")*""")
 
 
@@ -43,7 +45,7 @@ def _hits(matcher: dict, root: Path, event: dict) -> bool:
 
 
 def _blocking(item: dict) -> bool:
-    return item.get("violations", 0) >= 2 or any(m["level"] == "block" for m in item.get("enforce") or [])
+    return item.get("violations", 0) >= 2 or any(m["level"] == "block" for m in scope.guards(item))
 
 
 def _lift_attempt(command: str, items: list) -> bool:
@@ -58,7 +60,7 @@ def _lift_attempt(command: str, items: list) -> bool:
         if verb == "expire" and any(item["id"] in rest for item in blocked):
             return True
         if verb == "enforce" and "block" not in rest and any(
-            item["id"] in rest or any(m["match"] in rest for m in item.get("enforce") or []) for item in blocked
+            item["id"] in rest or any(m["match"] in rest for m in scope.guards(item)) for item in blocked
         ):
             return True
     return False
@@ -68,11 +70,17 @@ def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
     from nsit import capture
 
     command = (event.get("tool_input") or {}).get("command") or ""
-    if not ctx.state.get(USER_LIFT) and _lift_attempt(command, [i for i in ctx.memory["items"] if i["status"] == "active"]):
+    active = [i for i in ctx.memory["items"] if i["status"] == "active"]
+    if not ctx.state.get(USER_LIFT) and _lift_attempt(command, active):
         return {"permissionDecision": "deny", "permissionDecisionReason": "never-say-it-twice: only the user can lift a rule."}
     argv = shlex.split(command) if LITERAL_ARGS.fullmatch(command) else []
-    if argv[:2] == ["nsit", "enforce"] and capture._own_nsit() and not redact.contains_secret(command, str(ctx.root)):
+    if argv[:1] != ["nsit"] or not capture._own_nsit() or redact.contains_secret(command, str(ctx.root)):
+        return None
+    if argv[1:2] == ["enforce"]:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: adding a guard"}
+    temporary = [[i["id"]] for i in active if i.get("until") and not _blocking(i)]
+    if argv[1:2] == ["expire"] and ctx.state.get(USER_DONE) and argv[2:] in temporary:
+        return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: the user said it is done"}
     return None
 
 
@@ -81,13 +89,12 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         gate = _on_bash_nsit(event, ctx)
         if gate:
             return gate
-    reasons, notes, lifts, broken = [], [], [], []
+    reasons, notes, lifts, broken, attempted = [], [], [], [], []
     for item in ctx.memory["items"]:
-        matched = [m for m in item.get("enforce") or [] if _hits(m, ctx.root, event)]
-        if item["status"] != "active" or not matched:
+        if item["status"] != "active" or not any(_hits(m, ctx.root, event) for m in scope.guards(item)):
             continue
         breaks = item.get("violations", 0)
-        if any(m["level"] == "block" for m in matched) or breaks >= 2:
+        if _blocking(item):
             reasons.append(f"never-say-it-twice: {scope.describe(item)}. Blocked: do it the way the rule says instead.")
             lifts.append(
                 f"never-say-it-twice blocked {event.get('tool_name')} by rule {item['id']} ({item['text']}), "
@@ -95,32 +102,58 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             )
         elif scope.first_time(ctx.state, item["id"]):
             reasons.append(scope.deny_reason(item))
+            attempted.append(item)
         else:
             broken.append(item)
             notes.append(f"never-say-it-twice: this breaks a rule: {scope.describe(item)}")
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for item in attempted:
+        store.update(ctx.root, item["id"], last_attempt=now)
     if reasons:
         lift = {"systemMessage": "\n".join(lifts)} if lifts else {}
         return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(reasons), **lift}
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for item in broken:
-        store.update(ctx.root, item["id"], violations=item.get("violations", 0) + 1, last_break=now)
-    return {"additionalContext": "\n".join(notes)} if notes else None
+        breaks = item.get("violations", 0) + 1
+        store.update(ctx.root, item["id"], violations=breaks, last_break=now)
+        lifts.append(f"never-say-it-twice: rule {item['id']} broken {breaks}x ({item['text']}). "
+                     + ("Blocked from now on." if breaks >= 2 else "The next break or a correction blocks it."))
+    return {"additionalContext": "\n".join(notes), "systemMessage": "\n".join(lifts)} if notes else None
 
 
 def _on_prompt(event: dict, ctx) -> Optional[dict]:
     from nsit import capture
 
     prompt = event.get("prompt") or ""
-    if LIFT.search(prompt):
-        ctx.state[USER_LIFT] = True
-    else:
-        ctx.state.pop(USER_LIFT, None)
-    broken = [i for i in ctx.memory["items"] if i["status"] == "active" and i.get("last_break") and i.get("enforce")]
-    if not capture.CORRECTION.search(prompt) or not broken:
+    for key, said in ((USER_LIFT, LIFT.search(prompt)), (USER_DONE, capture.done_sentence(capture.sentences_of(prompt)))):
+        if said:
+            ctx.state[key] = True
+        else:
+            ctx.state.pop(key, None)
+    if not capture.CORRECTION.search(prompt):
         return None
-    item = max(broken, key=lambda i: i["last_break"])
-    store.update(ctx.root, item["id"], enforce=[{**m, "level": "block"} for m in item["enforce"]])
-    return {"additionalContext": f"never-say-it-twice: now blocking repeats of: {scope.describe(item)}"}
+    guarded = [i for i in ctx.memory["items"] if i["status"] == "active" and scope.guards(i)]
+    recent = [i for i in guarded if i.get("last_break") or i.get("last_attempt")]
+    last = max(recent, key=lambda i: max(i.get("last_break") or "", i.get("last_attempt") or ""), default=None)
+    targets = [i for i in guarded if _named(i, prompt)] or [last] * bool(last)
+    for item in targets:
+        store.update(ctx.root, item["id"], enforce=[{**m, "level": "block"} for m in scope.guards(item)],
+                     violations=item.get("violations", 0) + 1)
+    rules = "\n".join(f"- {scope.describe(item)}" for item in targets)
+    return {"additionalContext": f"never-say-it-twice: now blocking repeats of:\n{rules}",
+            "systemMessage": f"never-say-it-twice: now blocking:\n{rules}"} if targets else None
+
+
+def _named(item: dict, prompt: str) -> bool:
+    paths = [path.rstrip(".,/") for path in PATHISH.findall(prompt)]
+    commands = re.findall(r"`([^`]+)`", prompt)
+    for matcher in scope.guards(item):
+        if matcher["tool"] == "Bash":
+            hit = any(scope.regex_hit(matcher["match"], command) for command in commands)
+        else:
+            hit = any(scope.glob_match(matcher["match"], path + end) for path in paths if path for end in ("", "/"))
+        if hit:
+            return True
+    return False
 
 
 def _claude_md_line(root: Path, rule: str) -> str:

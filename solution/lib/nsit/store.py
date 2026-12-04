@@ -16,6 +16,7 @@ from typing import Iterator, List, Optional
 from nsit import redact
 
 JACCARD_SAME = 0.6
+TEXT_MAX = 240
 NEGATION = re.compile(r"\b(?:never|don'?t|do not|no|stop|avoid|instead)\b", re.I)
 LOG_MAX_BYTES = 256_000
 _lock_depth = 0
@@ -113,6 +114,12 @@ def save(root: Path, data: dict) -> None:
         _write_json(nsit_dir(root) / "memory.json", data)
 
 
+def clip(text: str) -> str:
+    if len(text) <= TEXT_MAX:
+        return text
+    return text[: TEXT_MAX - 3].rsplit(" ", 1)[0].rstrip(" ,;:.") + "..."
+
+
 def _tokens(text: str) -> set:
     return set(re.findall(r"[a-z0-9_./-]+", text.lower()))
 
@@ -165,7 +172,7 @@ def add(root: Path, item: dict) -> Optional[dict]:
         if redact.scrub_obj(new, str(root)) != new:
             log(root, "dropped memory item: secret")
             return None
-        new["text"] = new["text"][:160]
+        new["text"], new["why"] = clip(new["text"]), clip(new["why"])
         for existing in data["items"]:
             if _same(existing, new):
                 existing["hits"] += 1

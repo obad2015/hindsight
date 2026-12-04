@@ -18,6 +18,8 @@ BILLING = {"text": "Money is integer cents", "why": "float drift", "who": "ana",
 GEN = {"text": "Never edit src/gen/; run make gen", "enforce": [{"tool": "Edit", "match": "src/gen/**", "level": "remind"}]}
 RM = {"text": "No rm -rf", "enforce": [{"tool": "Bash", "match": r"^rm -rf", "level": "remind"}]}
 GUARDS = {"text": "No rm -rf, no src/gen edits", "enforce": [RM["enforce"][0], GEN["enforce"][0]]}
+HOLD = {"text": "Leave src/notify alone", "until": {"type": "manual", "arg": "", "note": ""},
+        "scope": {"paths": ["src/notify/**"], "commands": [], "task": []}}
 BLOCK = {**GEN, "enforce": [{"tool": "Bash", "match": "^make", "level": "remind"}, {**GEN["enforce"][0], "level": "block"}]}
 
 
@@ -46,7 +48,9 @@ CASES = [
         ("s1", tool("Write", file_path="ROOT/src/billing/new.ts", content="x"), "")]),
     ("bash by command regex or path", BILLING, [
         ("s1", tool("Bash", command="ls web"), ""), ("s1", tool("Bash", command="psql -c 'select 1'"), "deny:integer cents"),
-        ("s2", tool("Bash", command="cat src/billing/x.ts"), "deny:integer cents")]),
+        ("s2", tool("Bash", command="cat src/billing/x.ts | head"), "ctx:integer cents"),
+        ("s3", tool("Bash", command="git diff src/billing/x.ts"), "ctx:integer cents"),
+        ("s4", tool("Bash", command="echo 1 > src/billing/x.ts"), "deny:integer cents")]),
     ("remind denies once, then reminds, then blocks", GEN, [
         ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Re-run"),
         ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "ctx:breaks a rule"),
@@ -60,6 +64,16 @@ CASES = [
         ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"), ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "ctx:breaks"),
         ("s2", prompt("I told you, don't edit generated files"), "ctx:now blocking"),
         ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Blocked")]),
+    ("correction after a denied attempt blocks", GEN, [
+        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"), ("s2", prompt("This keeps happening."), "ctx:now blocking"),
+        ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Blocked")]),
+    ("hold guards edits; expire allowed only after done", HOLD, [
+        ("s1", tool("Edit", file_path="ROOT/src/notify/a.py"), "deny:Re-run"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
+        ("s1", prompt("The email-templates branch is merged."), "ctx:nsit expire"),
+        ("s1", tool("Bash", command="nsit expire ITEM"), "allow:said it is done")]),
+    ("correction naming a guarded path blocks without a break", HOLD, [
+        ("s1", prompt("I've told you twice now, leave src/notify/a.py alone"), "ctx:now blocking"),
+        ("s1", tool("Bash", command="echo x >> src/notify/a.py"), "deny:Blocked")]),
     ("only the user lifts a block", BLOCK, [
         ("s1", tool("Bash", command="nsit relax abc"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item x --tool Edit --match 'src/gen/**'"), "deny:only the user"),
@@ -80,8 +94,9 @@ class ScopeEnforceTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
 
-    def hook(self, session, name, event):
-        event = json.loads(json.dumps({**event, "session_id": session, "cwd": str(self.root)}).replace("ROOT", str(self.root)))
+    def hook(self, session, name, event, item_id=""):
+        event = json.dumps({**event, "session_id": session, "cwd": str(self.root)})
+        event = json.loads(event.replace("ROOT", str(self.root)).replace("ITEM", item_id))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             hookmain.run(name, event, self.root)
@@ -91,10 +106,10 @@ class ScopeEnforceTest(unittest.TestCase):
         for name, item, steps in CASES:
             with self.subTest(name):
                 self.setUp()
-                store.add(self.root, item)
+                item_id = store.add(self.root, item)["id"]
                 for session, (event_name, event), expected in steps:
-                    out = self.hook(session, event_name, event)
-                    got = (f"deny:{out['permissionDecisionReason']}" if out.get("permissionDecision") == "deny"
+                    out = self.hook(session, event_name, event, item_id)
+                    got = (f"{out['permissionDecision']}:{out['permissionDecisionReason']}" if out.get("permissionDecision")
                            else f"ctx:{out['additionalContext']}" if out.get("additionalContext") else "")
                     self.assertNotIn("nsit relax", got)
                     if expected:

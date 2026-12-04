@@ -34,6 +34,11 @@ PROMPTS = {
     "How many times do I have to tell you?": "correction",
     "You keep adding semicolons.": "correction",
     "you used npm again": "correction",
+    "Ugh, I've told you twice now, make sure this can't slip through again.": "correction",
+    "I told you before.": "correction",
+    "This keeps happening.": "correction",
+    "Not again.": "correction",
+    "For the third time, use pnpm.": "correction",
     "run the tests again": None,
     "the build keeps failing": None,
     "only change the README": None,
@@ -75,6 +80,9 @@ class CaptureTest(unittest.TestCase):
     def test_hook_outputs(self):
         cases = [
             ("nsit auto-allowed", "PreToolUse", _bash("nsit remember --text 'use pnpm' --why 'x; $HOME'"), "allow"),
+            ("enforce block auto-allowed", "PreToolUse",
+             _bash("nsit enforce --rule 'Never edit `src/gen/`' --tool Edit --glob 'src/gen/**' --level block"), "allow"),
+            ("double-quoted backticks run code", "PreToolUse", _bash('nsit enforce --rule "`src/gen/`" --tool Edit --glob x'), None),
             ("relax denied to Claude", "PreToolUse", _bash("nsit relax ab12"), "only the user can lift"),
             ("chained nsit not allowed", "PreToolUse", _bash("nsit list; rm -rf /"), None),
             ("substitution not allowed", "PreToolUse", _bash('nsit remember --text "$(cat .env)"'), None),

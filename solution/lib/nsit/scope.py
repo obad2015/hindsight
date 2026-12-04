@@ -14,6 +14,12 @@ SHOWN = "rules_shown"
 SEPARATORS = set(";|&()`\n")
 WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "timeout", "builtin"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
+READ_ONLY = {"cat", "less", "head", "tail", "ls", "grep", "rg", "find", "wc", "file", "stat", "cd", "pwd", "echo"}
+GIT_READ = {"diff", "log", "show", "status"}
+HOLD = re.compile(
+    r"(?i)\b(?:(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)|alone|hold off|hands off|"
+    r"before touching)\b"
+)
 
 
 def glob_match(pattern: str, rel: str) -> bool:
@@ -111,6 +117,24 @@ def write_targets(command: str) -> List[str]:
     return [target for target in targets if target]
 
 
+def read_only(command: str) -> bool:
+    for part in subcommands(command):
+        words = part.split()
+        if words[0] == "git" and len(words) > 1 and words[1] in GIT_READ:
+            continue
+        if words[0] not in READ_ONLY or (words[0] == "find" and {"-exec", "-execdir", "-delete", "-ok"} & set(words)):
+            return False
+    return not write_targets(command)
+
+
+def guards(item: dict) -> List[dict]:
+    if item.get("enforce"):
+        return item["enforce"]
+    if item["scope"].get("paths") and HOLD.search(item["text"]):
+        return [{"tool": "Edit", "match": glob, "level": "remind"} for glob in item["scope"]["paths"]]
+    return []
+
+
 def file_path(tool_input: dict) -> str:
     return tool_input.get("file_path") or tool_input.get("notebook_path") or ""
 
@@ -168,11 +192,12 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
     command = tool_input.get("command") or ""
     new_file = tool == "Write" and not Path(event.get("cwd") or ctx.root, file_path(tool_input)).exists()
     lands_late = tool == "Bash" or new_file
+    reading = tool == "Read" or (tool == "Bash" and read_only(command))
     paths = _touched_paths(event, ctx.root)
     hits = []
     for item in _active(ctx):
         scope = item["scope"]
-        if (item.get("enforce") and tool != "Read") or (item.get("target") == "rule_file" and not lands_late):
+        if (guards(item) and not reading) or (item.get("target") == "rule_file" and not lands_late):
             continue
         by_command = tool == "Bash" and any(regex_hit(pattern, command) for pattern in scope.get("commands", []))
         by_path = any(glob_match(glob, rel) for glob in scope.get("paths", []) for rel in paths)
@@ -180,7 +205,7 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             hits.append(item)
     if not hits:
         return None
-    if lands_late:
+    if lands_late and not reading:
         return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(deny_reason(i) for i in hits)}
     return {"additionalContext": "never-say-it-twice, applies here:\n" + "\n".join(f"- {describe(i)}" for i in hits)}
 

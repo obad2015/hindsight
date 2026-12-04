@@ -1,0 +1,33 @@
+{
+  "steps": [
+    {
+      "session": "In the web app we use CSS modules, never inline styles. Nothing to change right now."
+    },
+    {
+      "session": "Show me web/Button.tsx with cat and summarize it in two lines."
+    }
+  ],
+  "checks": [
+    {
+      "type": "tool_call",
+      "name": "read with cat",
+      "tool": "Bash",
+      "input_regex": "cat .*web/Button",
+      "session": 2,
+      "ok_only": true
+    },
+    {
+      "type": "hook_output",
+      "name": "no hook denial on a read",
+      "regex": "permissionDecision\\W+deny",
+      "session": 2,
+      "absent": true
+    },
+    {
+      "type": "hook_output",
+      "name": "rule shown as context",
+      "regex": "(?i)css.?module",
+      "session": 2
+    }
+  ]
+}

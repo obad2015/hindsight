@@ -14,12 +14,14 @@ REMEMBER = (
     "[--until-type date|branch_merged|path_exists|path_absent|manual --until-arg \"<value>\"] "
     '[--replace "<exact conflicting line>"]'
 )
-STANDING = f"""never-say-it-twice keeps this project's decisions as memory through the `nsit` CLI (on PATH; remember, list, why, learn are pre-approved).
+ALONE = "Run each nsit command on its own, not chained with ; && or $(...), and single-quote text with backticks."
+STANDING = f"""never-say-it-twice keeps this project's decisions as memory through the `nsit` CLI (on PATH; remember, list, why, learn, enforce are pre-approved).
 - When the user states a decision, convention, preference, a "from now on" rule or the reason behind a habit, it is recorded once with: {REMEMBER}
 - A rule for one folder or file type takes --scope-paths and lands in .claude/rules/, not root CLAUDE.md. A temporary rule takes --until-type.
 - When a CLAUDE.md line already says something this contradicts or updates, that exact line goes to --replace, so no contradiction is appended.
 - Secret values never go into memory: only the variable name or where it lives.
-- `nsit list` shows kept items; `nsit expire <id>` ends one whose condition is met."""
+- `nsit list` shows kept items; `nsit expire <id>` ends one whose condition is met.
+- {ALONE}"""
 MAX_BRIEF_ITEMS = 8
 SECRET_REASON = "this would store a secret in project memory; record only the variable name/location"
 GUARDED_NAMES = ("claude.md", "claude.local.md", "agents.md")
@@ -31,7 +33,9 @@ OWN_NSIT = Path(__file__).resolve().parents[2] / "bin" / "nsit"
 
 CHITCHAT = re.compile(r"\b(?:never ?mind|don['’]?t worry|no worries|don['’]?t bother)\b", re.I)
 CORRECTION = re.compile(
-    r"\b(?:I told you|I (?:already )?said|we said|how many times|again,? (?:I|we) (?:said|told)|"
+    r"\b(?:I(?:['’]?ve)? told you|told you (?:already|before|twice|so)|I (?:already )?said|we said|how many times|"
+    r"again,? (?:I|we) (?:said|told)|slip through again|(?:this|it) keeps happening|not again|"
+    r"for the (?:second|third|fourth|fifth|nth|\d+(?:st|nd|rd|th)) time|"
     r"(?:keeps?|stop) (?:doing|using|adding|putting|ignoring|forgetting)|"
     r"you (?:did|used|added|broke|edited|changed|touched|ignored)\b.*\bagain)\b",
     re.I,
@@ -87,6 +91,14 @@ def _session_start(event: dict, ctx) -> dict:
     return {"additionalContext": "\n".join([STANDING, "Active temporary or task-scoped rules:", *lines, *more])}
 
 
+def sentences_of(prompt: str) -> List[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", prompt) if s.strip()]
+
+
+def done_sentence(sentences: List[str]) -> str:
+    return next((s for s in sentences if not s.endswith("?") and DONE.search(CONDITION_CLAUSE.sub("", s))), "")
+
+
 def _first_hit(pattern: "re.Pattern[str]", sentences: List[str]) -> str:
     return next((sentence for sentence in sentences if pattern.search(sentence)), "")
 
@@ -102,31 +114,31 @@ def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
     if variant == "v2":
         return None
     prompt = CHITCHAT.sub(" ", event.get("prompt") or "")
-    every = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", prompt) if s.strip()]
+    every = sentences_of(prompt)
     sentences = [s for s in every if not s.endswith("?")]
     correction = _first_hit(CORRECTION, every)
     decision = _first_hit(DECISION, sentences)
-    done = next((s for s in sentences if DONE.search(CONDITION_CLAUSE.sub("", s))), "")
+    done = done_sentence(sentences)
     nudges = []
     if correction:
         nudges.append(
             f'never-say-it-twice: if "{correction[:160]}" corrects a repeated mistake, the broken rule is a CLAUDE.md '
             "line or an `nsit list` item (if none exists, nsit remember it first); it gets enforced with: "
-            "nsit enforce --rule \"<line>\" --tool Edit --glob '<path glob>' --level block for files, "
-            "or --tool Bash --regex '<regex>' for commands"
+            "nsit enforce --rule '<line>' --tool Edit --glob '<path glob>' --level block for files, "
+            f"or --tool Bash --regex '<regex>' --level block for commands. {ALONE}"
         )
     elif decision:
         nudges.append(
             f'never-say-it-twice: if "{decision[:160]}" states a lasting project decision, convention, ownership or '
             f"preference (not a one-off request), it is recorded before continuing with: {REMEMBER}. "
-            "If a CLAUDE.md line says otherwise, that exact line goes to --replace."
+            f"If a CLAUDE.md line says otherwise, that exact line goes to --replace. {ALONE}"
         )
     if done:
         conditional = [_item_line(item) for item in _store_items(ctx)[:MAX_BRIEF_ITEMS]]
         listing = "\n".join(conditional) if conditional else "(no temporary rules are kept)"
         nudges.append(
             f'never-say-it-twice: the user said "{done[:160]}". If that meets the condition of a kept rule, it ends '
-            f"with `nsit expire <id>`. Active temporary rules:\n{listing}"
+            f"with `nsit expire <id>`. {ALONE} Active temporary rules:\n{listing}"
         )
     if variant == "v3" and HIGH_PRECISION.search(decision) and not correction:
         because = BECAUSE.search(prompt)
