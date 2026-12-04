@@ -92,6 +92,10 @@ class CaptureTest(unittest.TestCase):
             ("newline not allowed", "PreToolUse", _bash("nsit list\necho PWNED"), None),
             ("env prefix not allowed", "PreToolUse", _bash("PATH=/tmp nsit list"), None),
             ("redirect not allowed", "PreToolUse", _bash("nsit list > out.txt"), None),
+            ("apostrophe idiom allowed", "PreToolUse", _bash("nsit remember --text 'Maria'\\''s turf'"), "allow"),
+            ("read-only chain allowed", "PreToolUse", _bash("cat a.ts; git diff && ls x 2>/dev/null | nsit list"), "allow"),
+            ("help allowed", "PreToolUse", _bash("nsit expire --help"), "allow"),
+            ("wrapped part not allowed", "PreToolUse", _bash("sudo cat a; nsit list"), None),
             ("secret in argv denied", "PreToolUse", _bash(f"nsit remember --text 'token is {TOKEN}'"), "deny"),
             ("secret write denied", "PreToolUse",
              {"tool_name": "Edit", "tool_input": {"file_path": "/x/.claude/rules/a.md", "new_string": TOKEN}}, "deny"),
@@ -117,6 +121,12 @@ class CaptureTest(unittest.TestCase):
                     self.assertEqual(out, "{}")
                 else:
                     self.assertIn(expected, out)
+
+    def test_remember_marks_item_shown(self):
+        ctx = SimpleNamespace(state={})
+        capture._post_tool_use({**_bash("nsit remember --text 'use pnpm'"),
+                                "tool_response": {"stdout": "remembered ab12 in CLAUDE.md: - use pnpm"}}, ctx)
+        self.assertEqual(ctx.state["rules_shown"], ["ab12"])
 
     def test_foreign_nsit_not_allowed(self):
         fake = self.root / "nsit"

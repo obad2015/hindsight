@@ -94,6 +94,14 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(_run(nsit + ["forget", items["Use pnpm"]["id"]], self.root).returncode, 0)
         self.assertEqual((self.root / "CLAUDE.md").read_text(), "# Project\n")
 
+    def test_replace_own_line_rewrites_it(self):
+        nsit = [sys.executable, str(SOLUTION / "bin/nsit"), "remember", "--text", "Money is cents", "--scope-paths", "web/**"]
+        _run(nsit, self.root)
+        rule = self.root / ".claude/rules/nsit-money-is-cents.md"
+        out = _run(nsit + ["--why", "rounding", "--replace", rule.read_text().splitlines()[-1]], self.root)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertRegex(rule.read_text(), r"\n- Money is cents: rounding \([^)]*\)\n$")
+
     def test_long_text_cut_at_a_word_with_warning(self):
         text = "Never edit an applied migration " + "x" * 200 + " order. Never edit an applied one."
         out = _run([sys.executable, str(SOLUTION / "bin/nsit"), "remember", "--text", text, "--why", "audit"], self.root)

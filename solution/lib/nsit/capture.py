@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import List, Optional
 
-from nsit import cli, redact
+from nsit import cli, redact, scope
 
 REMEMBER = (
     'nsit remember --text "<rule>" --why "<their reason>" [--scope-paths "<glob>"] '
@@ -28,7 +28,10 @@ GUARDED_NAMES = ("claude.md", "claude.local.md", "agents.md")
 GUARDED_DIRS = ("/.claude/rules/", "/.claude/nsit/")
 WRITE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 AUTO_ALLOW = ("remember", "list", "why", "learn")
-PLAIN_ARG = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*")*""")
+ATOM = r"""[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*"|\\'"""
+PLAIN_ARG = re.compile(rf"(?:{ATOM})*")
+SEGMENT = re.compile(rf"(?:{ATOM}|[*>])+")
+CHAIN = re.compile(rf"(?:{ATOM}|[*>;|]|&&)*")
 OWN_NSIT = Path(__file__).resolve().parents[2] / "bin" / "nsit"
 
 CHITCHAT = re.compile(r"\b(?:never ?mind|don['’]?t worry|no worries|don['’]?t bother)\b", re.I)
@@ -137,15 +140,28 @@ def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
     return {"additionalContext": "\n\n".join(nudges)} if nudges else None
 
 
+def _allowed_nsit_calls(command: str) -> List[List[str]]:
+    if not CHAIN.fullmatch(command):
+        return []
+    argvs = []
+    for part in filter(str.strip, SEGMENT.findall(command)):
+        argv = nsit_argv(part.strip())
+        if argv is not None and (argv[1] in AUTO_ALLOW or scope.read_only(part)):
+            argvs.append(argv)
+        elif argv is not None or not scope.read_only(part) or shlex.split(part)[0] not in scope.READ_ONLY | {"git"}:
+            return []
+    return argvs
+
+
 def _pre_tool_use(event: dict, ctx) -> Optional[dict]:
     tool = event.get("tool_name")
     tool_input = event.get("tool_input") or {}
     deny = {"permissionDecision": "deny", "permissionDecisionReason": SECRET_REASON}
     if tool == "Bash":
-        argv = nsit_argv(tool_input.get("command") or "")
-        if argv is None or argv[1] not in AUTO_ALLOW or not _own_nsit():
+        argvs = _allowed_nsit_calls(tool_input.get("command") or "")
+        if not argvs or not _own_nsit():
             return None
-        if _has_secret(" ".join(argv), ctx):
+        if any(_has_secret(" ".join(argv), ctx) for argv in argvs):
             return deny
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice memory CLI"}
     if tool not in WRITE_TOOLS:
@@ -167,14 +183,15 @@ def _post_tool_use(event: dict, ctx) -> Optional[dict]:
         return None
     response = event.get("tool_response")
     stdout = response.get("stdout") or "" if isinstance(response, dict) else str(response or "")
-    kept = re.search(r"remembered \w+ in (.+?)(?:: | \(store only\))", stdout)
+    kept = re.search(r"remembered (\w+) in (.+?)(?:: | \(store only\))", stdout)
     if argv[1] != "remember" or not kept:
         return None
+    ctx.state.setdefault(scope.SHOWN, []).append(kept.group(1))
     try:
         args = cli._parser().parse_args(argv[1:])
     except SystemExit:
         return None
-    return {"systemMessage": f"never-say-it-twice kept: {args.text} -> {kept.group(1)}"}
+    return {"systemMessage": f"never-say-it-twice kept: {args.text} -> {kept.group(2)}"}
 
 
 HANDLERS = {

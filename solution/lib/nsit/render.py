@@ -89,8 +89,8 @@ def place(root: Path, item: dict, replace: Optional[Found] = None) -> Path:
         raise ValueError("line still holds a secret, not written")
     claude_md = root / "CLAUDE.md"
     target = claude_md if target_for(item) == "claude_md" else _rule_file(root, item)
-    if replace is not None:
-        lines = _read_lines(replace.path)
+    lines = _read_lines(replace.path) if replace is not None else []
+    if replace is not None and lines[replace.index : replace.index + 1] == [replace.line]:
         if replace.path == target:
             lines[replace.index] = line
             _write_lines(target, lines)

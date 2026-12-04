@@ -84,6 +84,10 @@ def _remember(root, args) -> int:
         return 0
     render.remove(root, item)
     try:
+        found = render.find(root, found.line) if found is not None else None
+    except LookupError:
+        found = None
+    try:
         path = render.place(root, item, replace=found)
     except ValueError as error:
         print(f"nsit: {error}", file=sys.stderr)

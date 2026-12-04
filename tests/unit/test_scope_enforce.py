@@ -187,6 +187,11 @@ class ScopeEnforceTest(unittest.TestCase):
         for command in ("git diff --output=x", "git log -p --output f", "find . -fprint f", "find . -fls f", "rg --pre sh x",
                         "git diff --ext-diff"):
             self.assertFalse(scope.read_only(command), command)
+        for command in ("cat a.ts; git diff; ls web 2>/dev/null; nsit list", "git ls-files | grep x; git blame a.ts",
+                        "git branch -a", "nsit remember --help"):
+            self.assertTrue(scope.read_only(command), command)
+        for command in ("git branch -D x", "git grep -O x", "ls > /dev/nullx"):
+            self.assertFalse(scope.read_only(command), command)
 
 
 if __name__ == "__main__":

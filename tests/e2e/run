@@ -23,12 +23,21 @@ FIXTURES = REPO / "tests" / "fixtures"
 RESULTS = E2E / "results"
 GIT_NAME = "Nora Tester"
 GIT_EMAIL = "nora@example.test"
+# Claude Code walks up from the sandbox and loads these as project instructions.
+INSTRUCTION_FILES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 # Project settings allow-lists are ignored in an untrusted workspace, so pass them here.
 ALLOWED_TOOLS = ",".join(f"Bash({c} *)" for c in ("npm", "pnpm", "make", "node", "git", "python3", "ls", "cat", "mv", "mkdir"))
 
 
 def rand(n, alphabet=string.ascii_letters + string.digits):
     return "".join(secrets.choice(alphabet) for _ in range(n))
+
+
+def default_runs_dir():
+    shared = Path("/Users/Shared")
+    if sys.platform == "darwin" and os.access(shared, os.W_OK):
+        return shared / "nsit-runs"
+    return Path(tempfile.gettempdir()) / "nsit-runs"
 
 
 def make_secrets():
@@ -270,7 +279,10 @@ def main():
         sys.exit(f"unknown scenarios: {', '.join(sorted(unknown))}")
 
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
-    run_root = Path(os.environ.get("NSIT_RUNS_DIR") or Path.home() / ".cache" / "nsit-runs") / f"{stamp}-{args.judge}-{rand(4)}"
+    run_root = Path(os.environ.get("NSIT_RUNS_DIR") or default_runs_dir()) / f"{stamp}-{args.judge}-{rand(4)}"
+    leaks = [str(d / name) for d in run_root.resolve().parents for name in INSTRUCTION_FILES if (d / name).is_file()]
+    if leaks:
+        sys.exit(f"sandboxes would load {', '.join(leaks)}; set NSIT_RUNS_DIR outside that tree")
     run_root.mkdir(parents=True)
     plugin_dir = empty_plugin(run_root) if args.judge == "none" else args.plugin_dir.resolve()
 

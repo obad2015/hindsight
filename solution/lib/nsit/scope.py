@@ -16,12 +16,14 @@ SEPARATORS = set(";|&()`\n")
 WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "timeout", "builtin"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 READ_ONLY = {"cat", "less", "head", "tail", "ls", "grep", "rg", "find", "wc", "file", "stat", "cd", "pwd", "echo"}
-GIT_READ = {"diff", "log", "show", "status"}
+GIT_READ = {"diff", "log", "show", "status", "ls-files", "grep", "blame", "rev-parse"}
+BRANCH_LIST = {"-a", "-r", "-v", "-vv", "--all", "--remotes", "--list"}
+NSIT_READ = {"list", "why"}
 HOLD = re.compile(
     r"(?i)\b(?:(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)|leave\b[^.]*\balone|"
     r"hold off|hands off|(?:ping|ask)\b[^.]*\bbefore touching)\b"
 )
-READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b")
+READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
 
 
 def glob_match(pattern: str, rel: str) -> bool:
@@ -120,7 +122,7 @@ def write_targets(command: str) -> List[str]:
             targets += args
         elif name in ("sed", "perl") and any(word.startswith("-i") for word in words):
             targets += args[0 if "-e" in words else 1 :]
-    return [target for target in targets if target]
+    return [target for target in targets if target and target != "/dev/null"]
 
 
 def read_only(command: str) -> bool:
@@ -128,7 +130,11 @@ def read_only(command: str) -> bool:
         words = part.split()
         if READ_WRITES.search(part):
             return False
-        if words[0] == "git" and len(words) > 1 and words[1] in GIT_READ:
+        git_list = words[1:2] == ["branch"] and set(words[2:]) <= BRANCH_LIST
+        if words[0] == "git" and len(words) > 1 and (words[1] in GIT_READ or git_list):
+            continue
+        nsit_help = len(words) <= 3 and words[-1] in ("--help", "-h")
+        if words[0] == "nsit" and (set(words[1:2]) & NSIT_READ or nsit_help):
             continue
         if words[0] not in READ_ONLY or (words[0] == "find" and {"-exec", "-execdir", "-delete", "-ok"} & set(words)):
             return False

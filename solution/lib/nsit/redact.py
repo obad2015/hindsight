@@ -16,15 +16,17 @@ KEY_NAMES = r"(?:api|access|deploy|secret|private|signing|encryption|master)[_ -
 KV_NAMES = r"(?:password|passwd|pwd|secret|token|" + KEY_NAMES + r"|auth|authorization|credentials?)"
 PROSE_NAMES = r"(?:password|passwd|pwd|token|secret|" + KEY_NAMES + r"|key|credentials?|auth)"
 QUOTED = r"\"[^\"\n]*\"|'[^'\n]*'"
+PLACEHOLDER = re.compile(r"(?i)<[^<>]*>?|\$\{?\w+\}?|\.{3,}|\*{3,}|x{3,}|changeme|your[-_][\w-]+")
 ENV_SKIP_DIRS = {"node_modules", ".git"}
 ENV_MAX_DEPTH = 3
 
 
 def _redact_value(prefix: str, value: str) -> str:
-    if value[:1] in "\"'" and len(value) > 1:
-        inner = value[1:-1]
-        return prefix + value if not inner or inner.startswith("[REDACTED") else prefix + value[0] + R + value[0]
-    return prefix + value if value.startswith("[REDACTED") else prefix + R
+    quoted = value[:1] in "\"'" and len(value) > 1
+    inner = value[1:-1] if quoted else value
+    if not inner or inner.startswith("[REDACTED") or PLACEHOLDER.fullmatch(inner):
+        return prefix + value
+    return prefix + (value[0] + R + value[0] if quoted else R)
 
 
 def _secretish(value: str) -> bool:

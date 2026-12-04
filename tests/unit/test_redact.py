@@ -48,6 +48,10 @@ READABLE = [
     "the auth service is deprecated, use sso",
     "Do not log the token to stdout",
     "the token is short-lived, refresh it",
+    "DEPLOY_TOKEN=<staging key> node deploy.js",
+    "API_KEY=$STAGING_KEY and token: ${TOKEN}",
+    "password=changeme, secret=***, api_key=xxxx, password: ...",
+    "--token your-token-here",
 ]
 
 
