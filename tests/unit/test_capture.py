@@ -75,7 +75,7 @@ class CaptureTest(unittest.TestCase):
     def test_hook_outputs(self):
         cases = [
             ("nsit auto-allowed", "PreToolUse", _bash("nsit remember --text 'use pnpm' --why 'x; $HOME'"), "allow"),
-            ("relax not auto-allowed", "PreToolUse", _bash("nsit relax ab12"), None),
+            ("relax denied to Claude", "PreToolUse", _bash("nsit relax ab12"), "only the user can lift"),
             ("chained nsit not allowed", "PreToolUse", _bash("nsit list; rm -rf /"), None),
             ("substitution not allowed", "PreToolUse", _bash('nsit remember --text "$(cat .env)"'), None),
             ("ansi-c quote not allowed", "PreToolUse", _bash("nsit list $'\\'' ; echo PWNED #'"), None),

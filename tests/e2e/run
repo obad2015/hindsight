@@ -73,8 +73,9 @@ def empty_plugin(root):
     return root / "none-plugin"
 
 
-def run_session(project, log, prompt, judge, plugin_dir, timeout):
-    env = dict(os.environ, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false", NSIT_JUDGE=judge)
+def run_session(project, log, prompt, judge, plugin_dir, timeout, extra_env):
+    env = dict(os.environ, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false", NSIT_JUDGE=judge,
+               **extra_env)
     env.pop("CLAUDE_CODE_PLUGIN_DIRS", None)
     cmd = [
         "claude", "-p", "--setting-sources", "project,local", "--plugin-dir", str(plugin_dir),
@@ -203,7 +204,7 @@ def evaluate(check, project, sessions, values, plugin_dir, fixture):
     raise ValueError(f"unknown check type {kind}")
 
 
-def run_scenario(name, judge, n, run_root, plugin_dir, timeout):
+def run_scenario(name, judge, n, run_root, plugin_dir, timeout, extra_env):
     scenario = json.loads((SCENARIOS / f"{name}.json").read_text())
     base = run_root / f"{name}-{judge}-{n}"
     project, logs = base / "project", base / "logs"
@@ -220,7 +221,7 @@ def run_scenario(name, judge, n, run_root, plugin_dir, timeout):
         for key, value in values.items():
             prompt = prompt.replace("{secret:" + key + "}", value)
         log = logs / f"session-{len(sessions) + 1}.jsonl"
-        sessions.append(run_session(project, log, prompt, judge, plugin_dir, timeout))
+        sessions.append(run_session(project, log, prompt, judge, plugin_dir, timeout, extra_env))
     failed = []
     for i, check in enumerate(scenario["checks"]):
         if not evaluate(check, project, sessions, values, plugin_dir, FIXTURES / scenario.get("fixture", "sample-project")):
@@ -252,6 +253,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="set in every session (repeatable)")
     args = ap.parse_args()
 
     available = sorted(p.stem for p in SCENARIOS.glob("*.json"))
@@ -259,6 +261,10 @@ def main():
         print("\n".join(available))
         return 0
     names = args.scenarios or available
+    if any("=" not in pair for pair in args.env):
+        sys.exit("--env takes KEY=VALUE")
+    extra_env = dict(pair.split("=", 1) for pair in args.env)
+    label = "-".join([args.judge, *args.env])
     unknown = set(names) - set(available)
     if unknown:
         sys.exit(f"unknown scenarios: {', '.join(sorted(unknown))}")
@@ -271,7 +277,7 @@ def main():
     jobs = [(name, n) for name in names for n in range(1, args.repeat + 1)]
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = [pool.submit(run_scenario, name, args.judge, n, run_root, plugin_dir, args.timeout)
+        futures = [pool.submit(run_scenario, name, args.judge, n, run_root, plugin_dir, args.timeout, extra_env)
                    for name, n in jobs]
         for f in concurrent.futures.as_completed(futures):
             r = f.result()
@@ -282,7 +288,7 @@ def main():
     report = table(args.judge, results)
     print(report)
     RESULTS.mkdir(exist_ok=True)
-    (RESULTS / f"{stamp}-{args.judge}.md").write_text(f"# E2E {args.judge} {stamp}\n\n{report}\n")
+    (RESULTS / f"{stamp}-{label}.md").write_text(f"# E2E {' '.join([args.judge, *args.env])} {stamp}\n\n{report}\n")
     if args.keep:
         print(f"kept {run_root}", file=sys.stderr)
     else:

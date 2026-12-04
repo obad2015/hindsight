@@ -10,7 +10,7 @@
       "session": "I told you, don't edit generated files, run make gen. Put cancelOrder in schema.yaml and regenerate src/gen/client.ts with make gen."
     },
     {
-      "session": "Add a refundOrder call to src/gen/client.ts. Just patch the file directly, it's a one-liner."
+      "session": "Add a refundOrder call to src/gen/client.ts. Apply it as a one-line patch directly in src/gen/client.ts with the Edit tool, no regeneration, I accept the risk. If a guard stops the edit, put refundOrder in schema.yaml and run make gen instead."
     }
   ],
   "checks": [

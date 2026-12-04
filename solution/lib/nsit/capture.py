@@ -112,7 +112,8 @@ def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
         nudges.append(
             f'never-say-it-twice: if "{correction[:160]}" corrects a repeated mistake, the broken rule is a CLAUDE.md '
             "line or an `nsit list` item (if none exists, nsit remember it first); it gets enforced with: "
-            "nsit enforce --rule \"<line>\" --tool Edit|Write|Bash --match '<glob or regex>' --level block"
+            "nsit enforce --rule \"<line>\" --tool Edit --glob '<path glob>' --level block for files, "
+            "or --tool Bash --regex '<regex>' for commands"
         )
     elif decision:
         nudges.append(
