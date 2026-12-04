@@ -34,7 +34,7 @@ def load_usage(root: Path) -> dict:
 
 
 def _used(item: dict) -> bool:
-    return any(item.get(key) for key in ("hits", "violations", "last_break", "last_attempt"))
+    return any(item.get(key) for key in ("hits", "violations", "last_break", "last_attempt", "last_used"))
 
 
 def _bullets(root: Path) -> List[Line]:

@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -17,9 +18,10 @@ SHELLS = {"bash", "sh", "zsh", "dash"}
 READ_ONLY = {"cat", "less", "head", "tail", "ls", "grep", "rg", "find", "wc", "file", "stat", "cd", "pwd", "echo"}
 GIT_READ = {"diff", "log", "show", "status"}
 HOLD = re.compile(
-    r"(?i)\b(?:(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)|alone|hold off|hands off|"
-    r"before touching)\b"
+    r"(?i)\b(?:(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)|leave\b[^.]*\balone|"
+    r"hold off|hands off|(?:ping|ask)\b[^.]*\bbefore touching)\b"
 )
+READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b")
 
 
 def glob_match(pattern: str, rel: str) -> bool:
@@ -72,10 +74,14 @@ def _unwrap(words: List[str]) -> List[str]:
 
 
 def subcommands(command: str) -> List[str]:
+    return [" ".join(words) for words in command_words(command)]
+
+
+def command_words(command: str) -> List[List[str]]:
     try:
         words = _words(command)
     except ValueError:
-        return [part.strip() for part in re.split(r"&&|\|\||[;|&()`\n]|\$\(", command) if part.strip()]
+        return [part.split() for part in re.split(r"&&|\|\||[;|&()`\n]|\$\(", command) if part.strip()]
     parts: List[List[str]] = [[]]
     for word in words:
         if set(word) <= SEPARATORS:
@@ -84,14 +90,14 @@ def subcommands(command: str) -> List[str]:
             parts[-1].append(word)
     out = []
     for part in filter(None, map(_unwrap, parts)):
-        out.append(" ".join(part))
+        out.append(part)
         if part[0] in SHELLS and "-c" in part[:-1]:
-            out += subcommands(part[part.index("-c") + 1])
+            out += command_words(part[part.index("-c") + 1])
         elif part[0] == "eval":
-            out += subcommands(" ".join(part[1:]))
+            out += command_words(" ".join(part[1:]))
         for word in part:
             for inner in re.findall(r"\$\(([^)]*)\)", word) + re.findall(r"`([^`]*)`", word):
-                out += subcommands(inner)
+                out += command_words(inner)
     return out
 
 
@@ -120,6 +126,8 @@ def write_targets(command: str) -> List[str]:
 def read_only(command: str) -> bool:
     for part in subcommands(command):
         words = part.split()
+        if READ_WRITES.search(part):
+            return False
         if words[0] == "git" and len(words) > 1 and words[1] in GIT_READ:
             continue
         if words[0] not in READ_ONLY or (words[0] == "find" and {"-exec", "-execdir", "-delete", "-ok"} & set(words)):
@@ -128,9 +136,12 @@ def read_only(command: str) -> bool:
 
 
 def guards(item: dict) -> List[dict]:
+    from nsit import enforce
+
     if item.get("enforce"):
         return item["enforce"]
-    if item["scope"].get("paths") and HOLD.search(item["text"]):
+    held = item.get("until") or enforce.SURE_PATH.search(item["text"])
+    if held and item["scope"].get("paths") and HOLD.search(item["text"]):
         return [{"tool": "Edit", "match": glob, "level": "remind"} for glob in item["scope"]["paths"]]
     return []
 
@@ -160,6 +171,12 @@ def _active(ctx) -> List[dict]:
     return [item for item in ctx.memory["items"] if item["status"] == "active"]
 
 
+def _stamp(root: Path, items: List[dict]) -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for item in items:
+        store.update(root, item["id"], last_used=now)
+
+
 def _on_prompt(event: dict, ctx) -> Optional[dict]:
     prompt = event.get("prompt") or ""
     hits = []
@@ -169,6 +186,7 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
             hits.append(item)
     if not hits:
         return None
+    _stamp(ctx.root, hits)
     return {"additionalContext": "never-say-it-twice, applies to this task:\n" + "\n".join(f"- {describe(i)}" for i in hits)}
 
 
@@ -205,6 +223,7 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             hits.append(item)
     if not hits:
         return None
+    _stamp(ctx.root, hits)
     if lands_late and not reading:
         return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(deny_reason(i) for i in hits)}
     return {"additionalContext": "never-say-it-twice, applies here:\n" + "\n".join(f"- {describe(i)}" for i in hits)}

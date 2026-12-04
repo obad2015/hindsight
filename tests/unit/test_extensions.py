@@ -35,6 +35,7 @@ class ExtensionsTest(unittest.TestCase):
             ("unused after 5 sessions", "", {"text": "keep the api flat"}, 5, ["retire"]),
             ("unused after 4 sessions", "", {"text": "keep the api flat"}, 4, []),
             ("violated is used", "", {"text": "keep the api flat", "violations": 1}, 5, []),
+            ("injected is used", "", {"text": "keep the api flat", "last_used": "2026-12-01T00:00:00+00:00"}, 5, []),
             ("expired line left behind", "- old rule (ana, 2026-01-01)\n",
              {"text": "old rule", "status": "expired", "file": "CLAUDE.md", "line": "- old rule (ana, 2026-01-01)"}, 0, ["leftover"]),
             ("over 200 lines", "x\n" * 201, None, 0, ["size"]),

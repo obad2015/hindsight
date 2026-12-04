@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 import shlex
 import sys
@@ -15,10 +17,10 @@ SURE_PATH = re.compile(
     r"(?P<path>[\w.*?-]*/[\w.*?/-]*|(?!(?:e\.g|i\.e)\b)[\w*?-]+\.[A-Za-z*?][\w*?]*)"
 )
 LIFT = re.compile(r"(?i)\b(?:relax|lift|unblock|allow|forget|remove the rule)")
-LIFT_CMD = re.compile(r"(?:^|[\s/])nsit\s+(relax|forget|expire|enforce)\b(.*)")
 USER_LIFT = "user_asked_lift"
 USER_DONE = "user_said_done"
-PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*|[\w*-]+\.[A-Za-z]\w*")
+TOUCHED = "rules_touched"
+PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
 LITERAL_ARGS = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"(?:[^"$`\\]|\\[$`"\\])*")*""")
 
 
@@ -48,22 +50,43 @@ def _blocking(item: dict) -> bool:
     return item.get("violations", 0) >= 2 or any(m["level"] == "block" for m in scope.guards(item))
 
 
+def _parse(argv: list):
+    from nsit import cli
+
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return cli._parser().parse_args(argv)
+    except SystemExit:
+        return None
+
+
+def _lifts(args, item: dict) -> bool:
+    if args.command == "expire":
+        return args.id == item["id"]
+    targets = {args.item, args.glob, args.regex, args.match} - {None}
+    named = bool(targets & {item["id"], *(m["match"] for m in scope.guards(item))})
+    return args.level != "block" and (named or bool(args.rule) and args.rule.lower() in item["text"].lower())
+
+
 def _lift_attempt(command: str, items: list) -> bool:
     blocked = [item for item in items if _blocking(item)]
-    for part in scope.subcommands(command):
-        found = LIFT_CMD.search(part)
-        if not found:
-            continue
-        verb, rest = found.groups()
+    for words in scope.command_words(command):
+        start = next((i + 1 for i, word in enumerate(words) if word == "nsit" or word.endswith("/nsit")), len(words))
+        verb = words[start] if start < len(words) else ""
         if verb in ("relax", "forget"):
             return True
-        if verb == "expire" and any(item["id"] in rest for item in blocked):
-            return True
-        if verb == "enforce" and "block" not in rest and any(
-            item["id"] in rest or any(m["match"] in rest for m in scope.guards(item)) for item in blocked
-        ):
+        args = _parse(words[start:]) if verb in ("expire", "enforce") else None
+        if args and any(_lifts(args, item) for item in blocked):
             return True
     return False
+
+
+def _done_names(item: dict) -> set:
+    from nsit import expiry
+
+    paths = " ".join(re.sub(r"[*?].*", "", glob) for glob in item["scope"].get("paths", []))
+    words = set(re.findall(r"[a-z0-9]{3,}", f"{(item.get('until') or {}).get('arg') or ''} {paths}".lower()))
+    return words - expiry.FILLER - {"src", "lib", "app"}
 
 
 def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
@@ -71,15 +94,18 @@ def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
 
     command = (event.get("tool_input") or {}).get("command") or ""
     active = [i for i in ctx.memory["items"] if i["status"] == "active"]
-    if not ctx.state.get(USER_LIFT) and _lift_attempt(command, active):
+    lift = _lift_attempt(command, active)
+    if lift and not ctx.state.get(USER_LIFT):
         return {"permissionDecision": "deny", "permissionDecisionReason": "never-say-it-twice: only the user can lift a rule."}
     argv = shlex.split(command) if LITERAL_ARGS.fullmatch(command) else []
     if argv[:1] != ["nsit"] or not capture._own_nsit() or redact.contains_secret(command, str(ctx.root)):
         return None
-    if argv[1:2] == ["enforce"]:
+    if argv[1:2] == ["enforce"] and not lift:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: adding a guard"}
-    temporary = [[i["id"]] for i in active if i.get("until") and not _blocking(i)]
-    if argv[1:2] == ["expire"] and ctx.state.get(USER_DONE) and argv[2:] in temporary:
+    said = set(re.findall(r"[a-z0-9]+", str(ctx.state.get(USER_DONE) or "").lower()))
+    temporary = [[i["id"]] for i in active if i.get("until") and not _blocking(i) and _done_names(i) & said]
+    if argv[1:2] == ["expire"] and argv[2:] in temporary:
+        ctx.state.pop(USER_DONE)
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: the user said it is done"}
     return None
 
@@ -107,6 +133,8 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             broken.append(item)
             notes.append(f"never-say-it-twice: this breaks a rule: {scope.describe(item)}")
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    touched = ctx.state.setdefault(TOUCHED, [])
+    touched += [item["id"] for item in [*attempted, *broken] if item["id"] not in touched]
     for item in attempted:
         store.update(ctx.root, item["id"], last_attempt=now)
     if reasons:
@@ -124,15 +152,15 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
     from nsit import capture
 
     prompt = event.get("prompt") or ""
-    for key, said in ((USER_LIFT, LIFT.search(prompt)), (USER_DONE, capture.done_sentence(capture.sentences_of(prompt)))):
+    for key, said in ((USER_LIFT, bool(LIFT.search(prompt))), (USER_DONE, capture.done_sentence(capture.sentences_of(prompt)))):
         if said:
-            ctx.state[key] = True
+            ctx.state[key] = said
         else:
             ctx.state.pop(key, None)
     if not capture.CORRECTION.search(prompt):
         return None
     guarded = [i for i in ctx.memory["items"] if i["status"] == "active" and scope.guards(i)]
-    recent = [i for i in guarded if i.get("last_break") or i.get("last_attempt")]
+    recent = [i for i in guarded if i["id"] in ctx.state.get(TOUCHED, [])]
     last = max(recent, key=lambda i: max(i.get("last_break") or "", i.get("last_attempt") or ""), default=None)
     targets = [i for i in guarded if _named(i, prompt)] or [last] * bool(last)
     for item in targets:
@@ -150,7 +178,8 @@ def _named(item: dict, prompt: str) -> bool:
         if matcher["tool"] == "Bash":
             hit = any(scope.regex_hit(matcher["match"], command) for command in commands)
         else:
-            hit = any(scope.glob_match(matcher["match"], path + end) for path in paths if path for end in ("", "/"))
+            hit = matcher["match"] in prompt if "/" not in matcher["match"] else any(
+                scope.glob_match(matcher["match"], path + end) for path in paths if path for end in ("", "/"))
         if hit:
             return True
     return False

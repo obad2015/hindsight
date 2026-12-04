@@ -172,9 +172,10 @@ def add(root: Path, item: dict) -> Optional[dict]:
         if redact.scrub_obj(new, str(root)) != new:
             log(root, "dropped memory item: secret")
             return None
+        clipped = clip(new["text"]) != new["text"]
         new["text"], new["why"] = clip(new["text"]), clip(new["why"])
         for existing in data["items"]:
-            if _same(existing, new):
+            if not clipped and _same(existing, new):
                 existing["hits"] += 1
                 existing["when"] = today
                 existing["why"] = new["why"] or existing["why"]
@@ -190,7 +191,7 @@ def update(root: Path, item_id: str, **fields) -> Optional[dict]:
         data = load(root)
         for item in data["items"]:
             if item["id"] == item_id:
-                item.update(fields)
+                item.update(fields, **{key: clip(fields[key]) for key in ("text", "why") if key in fields})
                 save(root, data)
                 return item
     return None

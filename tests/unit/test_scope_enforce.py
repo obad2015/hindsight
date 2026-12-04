@@ -18,8 +18,10 @@ BILLING = {"text": "Money is integer cents", "why": "float drift", "who": "ana",
 GEN = {"text": "Never edit src/gen/; run make gen", "enforce": [{"tool": "Edit", "match": "src/gen/**", "level": "remind"}]}
 RM = {"text": "No rm -rf", "enforce": [{"tool": "Bash", "match": r"^rm -rf", "level": "remind"}]}
 GUARDS = {"text": "No rm -rf, no src/gen edits", "enforce": [RM["enforce"][0], GEN["enforce"][0]]}
-HOLD = {"text": "Leave src/notify alone", "until": {"type": "manual", "arg": "", "note": ""},
+HOLD = {"text": "Leave src/notify alone", "until": {"type": "manual", "arg": "email-templates", "note": ""},
         "scope": {"paths": ["src/notify/**"], "commands": [], "task": []}}
+PING = {"text": "Ping Dana before touching src/billing/", "scope": {"paths": ["src/billing/**"], "commands": [], "task": []}}
+MD = {"text": "No markdown edits", "enforce": [{"tool": "Edit", "match": "*.md", "level": "remind"}]}
 BLOCK = {**GEN, "enforce": [{"tool": "Bash", "match": "^make", "level": "remind"}, {**GEN["enforce"][0], "level": "block"}]}
 
 
@@ -62,21 +64,32 @@ CASES = [
         ("s1", tool("Write", file_path="ROOT/src/gen/x.ts"), "deny:Blocked"), ("s1", read("ROOT/src/gen/x.ts"), "")]),
     ("user correction blocks the last broken rule", GEN, [
         ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"), ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "ctx:breaks"),
-        ("s2", prompt("I told you, don't edit generated files"), "ctx:now blocking"),
+        ("s1", prompt("I told you, don't edit generated files"), "ctx:now blocking"),
         ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Blocked")]),
     ("correction after a denied attempt blocks", GEN, [
-        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"), ("s2", prompt("This keeps happening."), "ctx:now blocking"),
+        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"), ("s1", prompt("This keeps happening."), "ctx:now blocking"),
         ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Blocked")]),
+    ("unnamed correction ignores other sessions and bare file names", GEN, [
+        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"),
+        ("s2", prompt("Not again, the flaky e2e test failed in client.ts"), ""),
+        ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run")]),
+    ("basename glob not named by a file mention", MD, [("s1", prompt("Not again, README.md is wrong"), "")]),
+    ("ping before touching is context, not a guard", PING, [
+        ("s1", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana"), ("s2", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:"),
+        ("s3", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana")]),
     ("hold guards edits; expire allowed only after done", HOLD, [
         ("s1", tool("Edit", file_path="ROOT/src/notify/a.py"), "deny:Re-run"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
+        ("s1", prompt("The docs branch is merged."), "ctx:nsit expire"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
         ("s1", prompt("The email-templates branch is merged."), "ctx:nsit expire"),
-        ("s1", tool("Bash", command="nsit expire ITEM"), "allow:said it is done")]),
+        ("s1", tool("Bash", command="nsit expire ITEM"), "allow:said it is done"), ("s1", tool("Bash", command="nsit expire ITEM"), "")]),
     ("correction naming a guarded path blocks without a break", HOLD, [
         ("s1", prompt("I've told you twice now, leave src/notify/a.py alone"), "ctx:now blocking"),
         ("s1", tool("Bash", command="echo x >> src/notify/a.py"), "deny:Blocked")]),
     ("only the user lifts a block", BLOCK, [
         ("s1", tool("Bash", command="nsit relax abc"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item x --tool Edit --match 'src/gen/**'"), "deny:only the user"),
+        ("s1", tool("Bash", command="nsit enforce --item ITEM --tool Edit --level remind --why 'unblocked by review'"), "deny:only the user"),
+        ("s1", tool("Bash", command="nsit enforce --item ITEM --tool Edit --glob 'src/gen/**' --level block"), "allow:adding a guard"),
         ("s1", prompt("ok, relax the gen rule"), ""), ("s1", tool("Bash", command="nsit relax abc"), "")]),
     ("bash wrappers, nesting and file writes", GUARDS, [
         (f"s{n}", tool("Bash", command=command), "deny:No rm -rf") for n, command in enumerate([
@@ -115,7 +128,7 @@ class ScopeEnforceTest(unittest.TestCase):
                     if expected:
                         self.assertTrue(got.startswith(expected.split(":")[0]) and expected.split(":", 1)[1] in got, (event, got))
                     else:
-                        self.assertNotIn(item["text"], got, event)
+                        self.assertFalse(got.startswith("allow") or item["text"] in got, (event, got))
 
     def test_relax_resets_and_why_lists_provenance(self):
         item = store.add(self.root, BLOCK)
@@ -171,6 +184,9 @@ class ScopeEnforceTest(unittest.TestCase):
         self.assertEqual(scope.subcommands('git commit -m "a; b" && echo $(make gen) | cat'),
                          ["git commit -m a; b", "echo", "make gen", "cat"])
         self.assertEqual(scope.subcommands("echo 'open && rm x"), ["echo 'open", "rm x"])
+        for command in ("git diff --output=x", "git log -p --output f", "find . -fprint f", "find . -fls f", "rg --pre sh x",
+                        "git diff --ext-diff"):
+            self.assertFalse(scope.read_only(command), command)
 
 
 if __name__ == "__main__":

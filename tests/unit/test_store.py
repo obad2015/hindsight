@@ -44,6 +44,7 @@ class StoreTest(unittest.TestCase):
             ({"text": "Use npm for scripts"}, {"text": "Never use npm for scripts"}),
             ({"text": "Leave checkout alone"}, {"text": "Leave checkout alone", "until": until}),
             ({"text": "Cents only"}, {"text": "Cents only", "scope": {"paths": ["a/**"], "commands": [], "task": []}}),
+            ({"text": "word " * 60 + "use pnpm"}, {"text": "word " * 60 + "use npm"}),
         ):
             with self.subTest(second):
                 self.assertNotEqual(store.add(self.root, first)["id"], store.add(self.root, second)["id"])
