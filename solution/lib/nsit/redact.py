@@ -67,6 +67,8 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
         ),
         (r"(?i)(--(?:password|passwd|token|secret|api[_-]?key)(?:=|\s+))(" + QUOTED + r"|[^\s\"']+)", _always),
         (r"(?i)(\bmysql(?:dump|admin)?\b[^\n|;&]*?\s-p\s*)(?![-\s])([^\s\"']+)", _always),
+        (r"(?i)(\b(?:curl|wget|http)\b[^\n|;&]*?\s(?:-u\s*|--(?:proxy-)?user(?:=|\s+)))(" + QUOTED + r"|[^\s\"']+)", _always),
+        (r"(?i)(\b(?:proxy-)?authorization[\"']?\s*[:=]\s*(?:[A-Za-z]+\s+)?)(" + QUOTED + r"|[^\s\"',;]+)", _always),
         (r"(?i)(\b[A-Za-z0-9_.-]*" + KV_NAMES + r"[\"']?\s*[:=]\s*)(" + QUOTED + r"|[^\s\"',;]+)", _always),
         (
             r"(?i)(\b" + PROSE_NAMES + r"\b\W{0,3}(?:\w+\W+){0,4}?(?:is|=|:)\s+)(" + QUOTED + r"|[^\s\"'`,;]{6,})",

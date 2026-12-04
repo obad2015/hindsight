@@ -13,7 +13,9 @@ sys.path.insert(0, str(LIB))
 from nsit import failures, hookmain, store  # noqa: E402
 
 GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
-CLAUDE = "# Shop\n- Run tests with `make test`.\n- API handlers live in `src/routes/`.\n- Use `npm run lint`.\n"
+CLAUDE = ("# Shop\n- Run tests with `make test`.\n- API handlers live in `src/routes/`.\n- Use `npm run lint`.\n"
+          "- Orders: `src/routes/orders.js`, imported as `src/routes/users`.\n- Talk client/server, e.g. `path/to/thing.ts`.\n"
+          "```\ncat src/legacy/x.js\n```\n")
 
 
 class ExpiryFailTest(unittest.TestCase):
@@ -50,6 +52,10 @@ class ExpiryFailTest(unittest.TestCase):
              f"GIT;git {' '.join(GIT)} merge -q --no-ff maria/billing-refactor -m m", True),
             ("manual naming a merged branch", {"type": "manual", "arg": "Maria's refactor is merged"},
              f"GIT;git {' '.join(GIT)} merge -q --no-ff maria/billing-refactor -m m", True),
+            ("fresh branch at main", {"type": "branch_merged", "arg": "empty-start"}, "GIT;git branch empty-start", False),
+            ("word inside another branch name", {"type": "branch_merged", "arg": "auth"},
+             f"GIT;git checkout -qb oauth-cleanup;git {' '.join(GIT)} commit -q --allow-empty -m o;git checkout -q main;"
+             f"git {' '.join(GIT)} merge -q --no-ff oauth-cleanup -m m", False),
         ]
         for name, until, setup, expired in cases:
             with self.subTest(name):
@@ -73,6 +79,9 @@ class ExpiryFailTest(unittest.TestCase):
              ["moved to `src/handlers/`?"]),
             ("missing make target and npm script", "printf 'gen:\\n' > Makefile && echo '{}' > package.json",
              ("SessionStart", {}), ["Makefile has no `test` target", "package.json has no `lint` script"]),
+            ("make include and multi-target lines", "printf 'include x.mk\\nlint test:\\n' > Makefile", ("SessionStart", {}), []),
+            ("same name elsewhere gives no hint", "mkdir other && touch other/orders.js && rm src/routes/orders.js",
+             ("SessionStart", {}), ["points at `src/routes/orders.js` which no longer exists."]),
         ]
         for name, change, event, expected in cases:
             with self.subTest(name):
@@ -86,8 +95,23 @@ class ExpiryFailTest(unittest.TestCase):
                 out = self.hook(*event) if event else ""
                 for text in expected:
                     self.assertIn(text, out)
+                self.assertEqual("stale" in out, bool(expected))
                 if event:
-                    self.assertNotIn("stale", self.hook(*event))
+                    self.assertNotIn("stale", self.hook(event[0], event[1], "s9"))
+
+    def test_same_goal(self):
+        cases = [("npm test", "make test", True), ("pytest", "PYTHONPATH=. pytest", True),
+                 ("pytest", "pytest tests/test_a.py", False), ("git diff --exit-code", "git status", False),
+                 ("npm run build", "make test", False)]
+        for bad, good, paired in cases:
+            with self.subTest(bad=bad, good=good):
+                self.assertEqual(failures.same_goal(bad, good), paired)
+
+    def test_failure_without_named_cause_is_quiet(self):
+        for command, error in (("pytest", "AssertionError: expected 1, got 2 (TOKEN is not set)"),
+                               ("git diff --exit-code", "Exit code 1\nX is not set"), ("node build.js", "Exit code 1\nboom")):
+            with self.subTest(command):
+                self.assertEqual(self.hook("PostToolUseFailure", {"tool_name": "Bash", "tool_input": {"command": command}, "error": error}), "{}")
 
     def test_failure_nudge_pair_stop_once_and_learn(self):
         bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}

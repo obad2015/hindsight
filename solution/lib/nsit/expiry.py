@@ -33,38 +33,53 @@ def _resolve_branch(branches: List[str], wanted: str) -> Optional[str]:
     if wanted in branches:
         return wanted
     words = [word for word in re.findall(r"[a-z0-9]+", wanted.lower()) if len(word) >= 3 and word not in FILLER]
-    found = [name for name in branches if words and all(word in name.lower() for word in words)]
+    found = [name for name in branches if words and set(words) <= set(re.split(r"[^a-z0-9]+", name.lower()))]
     return found[0] if len(found) == 1 else None
 
 
-def branch_merged(root: Path, wanted: str, branch_only: bool = False) -> Optional[str]:
+def branch_status(root: Path, wanted: str, branch_only: bool, since: str) -> Optional[dict]:
     if _git(root, "rev-parse", "--git-dir") is None:
         return None
     default = _default_branch(root)
     if not default:
-        return ""
+        return {}
     branches = (_git(root, "branch", "--format=%(refname:short)") or "").split()
     branch = _resolve_branch(branches, wanted)
     if branch and branch != default:
         merged = (_git(root, "branch", "--merged", default, "--format=%(refname:short)") or "").split()
-        return f"branch {branch} merged into {default}" if branch in merged else ""
-    if branch is None and not branch_only and (_git(root, "log", default, "-F", f"--grep={wanted}", "--oneline", "-n", "1") or "").strip():
-        return f"{wanted} merged into {default}"
-    return ""
+        tip = (_git(root, "rev-parse", f"refs/heads/{branch}") or "").strip()
+        mainline = (_git(root, "rev-list", "--first-parent", "-n", "2000", default) or "").split()
+        return {"name": f"branch {branch}", "default": default, "tip": tip, "merged": branch in merged,
+                "via_merge": tip not in mainline}
+    words = [word for word in re.findall(r"[a-z0-9]+", wanted.lower()) if word not in FILLER]
+    if branch is None and not branch_only and len(words) >= 2:
+        found = (_git(root, "log", default, "-F", f"--grep={wanted}", f"--since={since}", "--oneline", "-n", "1") or "").strip()
+        return {"name": wanted, "default": default, "tip": "", "merged": bool(found), "via_merge": True}
+    return {}
 
 
-def _cached_branch(root: Path, state: dict, wanted: str, branch_only: bool) -> Optional[str]:
+def _cached_branch(root: Path, state: dict, wanted: str, since: str, branch_only: bool) -> Optional[dict]:
     cache = state.setdefault("git_cache", {})
-    key = f"{branch_only}:{wanted}"
+    key = f"v2:{branch_only}:{wanted}"
     hit = cache.get(key)
     if hit and time.time() - hit[0] < GIT_CACHE_S:
         return hit[1]
-    result = branch_merged(root, wanted, branch_only)
+    result = branch_status(root, wanted, branch_only, since)
     cache[key] = [time.time(), result]
     return result
 
 
-def condition_met(root: Path, until: dict, state: dict) -> Optional[str]:
+def _branch_met(until: dict, status: Optional[dict]) -> Optional[str]:
+    if status is None:
+        return None
+    if not status:
+        return ""
+    seen = until.setdefault("seen", {"tip": status["tip"], "open": not status["merged"]})
+    moved = seen["open"] or status["via_merge"] or status["tip"] != seen["tip"]
+    return f"{status['name']} merged into {status['default']}" if status["merged"] and moved else ""
+
+
+def condition_met(root: Path, until: dict, state: dict, since: str = "") -> Optional[str]:
     kind, arg = until.get("type"), (until.get("arg") or "").strip()
     if kind == "date":
         try:
@@ -76,8 +91,8 @@ def condition_met(root: Path, until: dict, state: dict) -> Optional[str]:
     if kind == "path_absent":
         return f"{arg} is gone" if arg and not (root / arg).exists() else ""
     if kind == "branch_merged":
-        return _cached_branch(root, state, arg, False)
-    return _cached_branch(root, state, arg, True) or "" if kind == "manual" and arg else ""
+        return _branch_met(until, _cached_branch(root, state, arg, since, False))
+    return _branch_met(until, _cached_branch(root, state, arg, since, True)) or "" if kind == "manual" and arg else ""
 
 
 def check(root: Path, items: List[dict], state: dict) -> List[str]:
@@ -86,9 +101,12 @@ def check(root: Path, items: List[dict], state: dict) -> List[str]:
         until = item.get("until") or {}
         if item["status"] != "active" or not until.get("type"):
             continue
-        met = condition_met(root, until, state)
-        if met is None and until.get("note") != NO_GIT:
-            store.update(root, item["id"], until={**until, "note": NO_GIT})
+        before = dict(until)
+        met = condition_met(root, until, state, item.get("when") or "")
+        if met is None:
+            until["note"] = NO_GIT
+        if until != before:
+            store.update(root, item["id"], until=until)
         if not met:
             continue
         item["status"] = "expired"

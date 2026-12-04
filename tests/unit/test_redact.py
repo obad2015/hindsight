@@ -36,6 +36,8 @@ SECRETS = [
     ("aws_secret", "AWS secret access key is " + AWS_SECRET + " ok", AWS_SECRET),
     ("lowercase_hex", "Use this key for the staging deploy: stg_" + HEX + "abcdef12", HEX),
     ("bare_key_noun", "the key is " + "pumpkin42", "pumpkin42"),
+    ("curl_user", "curl -u admin:" + "pumpkin42" + " https://x", "pumpkin42"),
+    ("auth_header", 'curl -H "Authorization: token ' + "pumpkin42" + '" x', "pumpkin42"),
 ]
 
 READABLE = [

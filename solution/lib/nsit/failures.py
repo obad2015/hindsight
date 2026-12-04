@@ -1,15 +1,23 @@
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import List, Optional
 
 from nsit import capture, redact, render, scope, store
 
-STOPWORDS = {"run", "npm", "pnpm", "yarn", "npx", "make", "python", "python3", "the", "and", "cd", "sudo", "env"}
 TRIVIAL = {"cat", "ls", "echo", "cd", "tail", "head", "grep", "rg", "find", "pwd", "wc", "sed", "awk", "which", "printf",
-           "sort", "less", "true", "nsit", "tree", "stat", "file", "diff"}
+           "sort", "less", "true", "nsit", "tree", "stat", "file", "diff", "test", "[", "[[", "cmp", "false", "curl",
+           "wget", "kill", "pgrep", "pkill", "command", "type"}
+SCRIPT_RUNNERS = {"npm", "pnpm", "yarn", "bun", "make", "just", "task"}
+CAUSE = re.compile(
+    r"(?i)\b(?:is not set|not defined|must be set|missing (?:required |env)|environment variable|no module named|"
+    r"cannot find module|command not found|not installed|requires? (?:node|python|version)|unsupported engine|"
+    r"missing script|no rule to make target|unknown (?:command|option)|use \S+ instead|see the (?:makefile|readme))"
+)
+ASSERTION = re.compile(r"(?i)assertionerror|\bassert(?:ion)?\b.*(?:failed|expected)|\bexpected\b.*\b(?:received|got|but)\b|^\s*\d+ failed\b", re.M)
 PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|npm ERR!|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 
@@ -24,8 +32,26 @@ def _first_error_line(error: str) -> str:
     return (pick or (lines[0] if lines else ""))[:200]
 
 
-def _words(command: str) -> set:
-    return {word for word in re.findall(r"[a-z][a-z0-9_-]{2,}", command.lower()) if word not in STOPWORDS}
+def _learnable(error: str) -> bool:
+    return bool(CAUSE.search(error)) and not ASSERTION.search(error)
+
+
+def _goal(part: str) -> tuple:
+    words = [word for word in part.split() if "=" not in word or word.startswith("-")]
+    head = re.sub(r"^python3?(?:\.\d+)?$", "python", words[0].rsplit("/", 1)[-1]) if words else ""
+    args = [word for word in words[1:] if not word.startswith("-")]
+    if head in SCRIPT_RUNNERS and args:
+        script = args[1] if args[0] in ("run", "run-script") and len(args) > 1 else args[0]
+        return head, "test" if script == "t" else script, args
+    return head, None, args
+
+
+def same_goal(bad: str, good: str) -> bool:
+    bad_tool, bad_goal, bad_args = _goal(bad)
+    good_tool, good_goal, good_args = _goal(good)
+    if bad_tool != good_tool:
+        return bad_goal is not None and bad_goal == good_goal
+    return bad != good and bad_args == good_args
 
 
 def bad_regex(bad: str) -> str:
@@ -54,7 +80,7 @@ def _runner(part: str) -> bool:
 
 
 def _learn_command(root: Path, bad: str, good: str) -> str:
-    command = f"nsit learn --bad '{bad}' --good '{good}' --why '<error cause>'"
+    command = f"nsit learn --bad {shlex.quote(bad)} --good {shlex.quote(good)} --why '<error cause>'"
     head = next((word for word in bad.split() if "=" not in word), "")
     claude_md = root / "CLAUDE.md"
     lines = claude_md.read_text(errors="replace").splitlines() if claude_md.is_file() and head else []
@@ -62,12 +88,12 @@ def _learn_command(root: Path, bad: str, good: str) -> str:
                   if re.search(rf"(?<![\w`]){re.escape(head)}\b", line) and "not `" not in line), None)
     if found is None:
         return f"`{command} [--replace '<exact CLAUDE.md line it contradicts>']`"
-    return f"`{command} --replace '{found}'` (drop --replace if that line did not lead to the failing command)"
+    return f"`{command} --replace {shlex.quote(found)}` (drop --replace if that line did not lead to the failing command)"
 
 
 def _record(ctx, command: str, error: str) -> Optional[dict]:
     failures = ctx.state.setdefault("failures", [])
-    if any(failure["cmd"] == command for failure in failures):
+    if "--exit-code" in command.split() or not _learnable(error) or any(failure["cmd"] == command for failure in failures):
         return None
     failures.append({"cmd": command, "error": redact.scrub(_first_error_line(error), str(ctx.root))})
     del failures[:-10]
@@ -101,7 +127,7 @@ def _on_success(event: dict, ctx) -> Optional[dict]:
     if ctx.state.get("learned") or ctx.state.get("pair"):
         return None
     for failed in reversed(ctx.state.get("failures", [])):
-        good = next((part for part in parts if part != failed["cmd"] and _words(part) & _words(failed["cmd"])), None)
+        good = next((part for part in parts if same_goal(failed["cmd"], part)), None)
         if good:
             ctx.state["pair"] = {"bad": failed["cmd"], "good": good, "error": failed["error"]}
             return None
@@ -122,11 +148,11 @@ def _on_stop(event: dict, ctx) -> Optional[dict]:
 
 def learn(root: Path, args) -> int:
     root_str = str(root)
-    bad, good = (" ".join(redact.scrub(value, root_str).split()) for value in (args.bad, args.good))
-    why = redact.scrub(args.why, root_str)
-    if redact.contains_secret(f"{bad} {good} {why}"):
+    if redact.contains_secret(f"{args.bad} {args.good} {args.why}", root_str):
         print("nsit: not learned, it looks like a secret", file=sys.stderr)
         return 1
+    bad, good = (" ".join(value.split()) for value in (args.bad, args.good))
+    why = args.why
     matcher = {"tool": "Bash", "match": bad_regex(bad), "level": "remind"}
     with store.locked(root):
         try:

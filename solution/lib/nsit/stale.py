@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -7,19 +8,23 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, List, Optional
 
 from nsit import scope, store
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".claude"}
 MAX_FILES, MAX_LINES, MAX_WALK = 30, 400, 5000
-SHOWN = "stale_shown"
+EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".md")
+MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
+MAKE_DIR_FLAGS = ("-C", "-f", "--directory", "--file", "--makefile")
 BACKTICK = re.compile(r"`([^`\n]+)`")
 BARE_PATH = re.compile(r"(?<![\w`/.:~$-])((?:\.\.?/)?[\w.-]+(?:/[\w.-]+)+/?)")
 NEGATED = re.compile(r"(?:\bnot|\bnever|\binstead of|\bavoid|\bno longer)\s*$", re.I)
 PM_BUILTINS = {"install", "i", "add", "remove", "rm", "ci", "exec", "dlx", "why", "init", "create", "update", "up",
-               "outdated", "publish", "link", "x", "audit", "list", "ls", "config", "help", "-v", "--version"}
-MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", re.M)
+               "outdated", "publish", "link", "x", "audit", "list", "ls", "config", "help", "-v", "--version",
+               "workspace", "workspaces", "dlx", "global", "bin", "node"}
+MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.%/ -]+?)\s*::?(?!=)", re.M)
+MAKE_INCLUDE = re.compile(r"^-?s?include\s", re.M)
 MOVE_TOOLS = ("mv", "git mv", "rm", "git rm", "rmdir")
 
 
@@ -66,7 +71,13 @@ def refs(root: Path, path: Path) -> List[Ref]:
         lines = path.read_text(errors="replace").splitlines()[:MAX_LINES]
     except OSError:
         return []
+    fenced = False
     for number, line in enumerate(lines, 1):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
         for match in BACKTICK.finditer(line):
             token = match.group(1).strip()
             if NEGATED.search(line[: match.start()]):
@@ -81,12 +92,24 @@ def refs(root: Path, path: Path) -> List[Ref]:
     return found
 
 
-def _exists(ref: Ref, root: Path) -> bool:
-    return (ref.base / ref.token).exists() or (root / ref.token).exists()
+def _rels(ref: Ref, root: Path) -> List[str]:
+    out = []
+    for base in (ref.base, root):
+        try:
+            rel = Path(os.path.normpath(base / ref.token)).relative_to(root).as_posix()
+        except ValueError:
+            continue
+        if rel != "." and rel not in out:
+            out.append(rel)
+    return out
 
 
-def _nearest(ref: Ref, root: Path, name: str) -> Optional[Path]:
-    return next((d / name for d in (ref.base, root) if (d / name).is_file()), None)
+def _exists(root: Path, rel: str) -> bool:
+    return (root / rel).exists() or any((root / f"{rel}{ext}").exists() for ext in EXTENSIONS)
+
+
+def _nearest(ref: Ref, root: Path, *names: str) -> Optional[Path]:
+    return next((d / name for d in (ref.base, root) for name in names if (d / name).is_file()), None)
 
 
 def command_problem(ref: Ref, root: Path) -> Optional[str]:
@@ -94,11 +117,13 @@ def command_problem(ref: Ref, root: Path) -> Optional[str]:
     tool = words[0]
     if tool in ("npm", "pnpm", "yarn"):
         rest = words[1:]
+        if any(word.startswith("-") for word in rest[: rest.index("--") if "--" in rest else len(rest)]):
+            return None
         if rest[0] in ("run", "run-script") and len(rest) > 1:
             script = rest[1]
         elif tool == "npm" and rest[0] in ("test", "start", "t"):
             script = "test" if rest[0] == "t" else rest[0]
-        elif tool != "npm" and rest[0] not in PM_BUILTINS and not rest[0].startswith("-"):
+        elif tool != "npm" and rest[0] not in PM_BUILTINS:
             script = rest[0]
         else:
             return None
@@ -111,13 +136,17 @@ def command_problem(ref: Ref, root: Path) -> Optional[str]:
             return None
         return None if script in scripts else f"package.json has no `{script}` script"
     if tool == "make":
+        if any(word.startswith(MAKE_DIR_FLAGS) for word in words[1:]):
+            return None
         target = next((word for word in words[1:] if not word.startswith("-") and "=" not in word), None)
-        makefile = _nearest(ref, root, "Makefile")
+        makefile = _nearest(ref, root, *MAKEFILES)
         if makefile is None:
             return "there is no Makefile"
-        if target is None:
+        text = makefile.read_text(errors="replace")
+        targets = {name for line in MAKE_TARGET.findall(text) for name in line.split()}
+        if target is None or target in targets or MAKE_INCLUDE.search(text) or any("%" in name for name in targets):
             return None
-        return None if target in MAKE_TARGET.findall(makefile.read_text(errors="replace")) else f"the Makefile has no `{target}` target"
+        return f"the Makefile has no `{target}` target"
     module = words[2] if len(words) > 2 else ""
     parts = module.split(".")
     if not parts[0] or not any((d / parts[0]).exists() or (d / f"{parts[0]}.py").exists() for d in (ref.base, root)):
@@ -143,80 +172,121 @@ def _git_renames(root: Path) -> Dict[str, str]:
     return renames
 
 
-def _walk(root: Path) -> Iterator[Path]:
+def _gitignored(root: Path, rels: List[str]) -> set:
+    if not rels:
+        return set()
+    try:
+        done = subprocess.run(["git", "-C", str(root), "check-ignore", "--stdin"],
+                              input="\n".join(rels + [f"{rel}/" for rel in rels]),
+                              capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {line.rstrip("/") for line in done.stdout.splitlines()}
+
+
+@dataclass
+class Tree:
+    files: Dict[str, List[str]]
+    dirs: Dict[str, set]
+
+
+def _walk(root: Path) -> Tree:
+    tree = Tree({}, {})
     seen = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS]
+        rel = Path(dirpath).relative_to(root).as_posix()
+        tree.dirs[rel] = set(dirnames + filenames)
         for name in [*dirnames, *filenames]:
-            seen += 1
-            if seen > MAX_WALK:
-                return
-            yield Path(dirpath) / name
+            tree.files.setdefault(name, []).append(name if rel == "." else f"{rel}/{name}")
+        seen += len(dirnames) + len(filenames)
+        if seen > MAX_WALK:
+            break
+    return tree
 
 
-def _moved_to(token: str, root: Path, moves: Dict[str, str], snapshot: Dict[str, List[str]]) -> Optional[str]:
-    old = token.lstrip("./").rstrip("/")
-    renames = {**_git_renames(root), **moves}
+def _rename_target(old: str, renames: Dict[str, str]) -> Optional[str]:
     for src, dst in renames.items():
         src, dst = src.rstrip("/"), dst.rstrip("/")
         if src == old:
             return dst
         if src.startswith(old + "/") and dst.endswith(src[len(old):]):
             return dst[: len(dst) - len(src) + len(old)]
+    return None
+
+
+def _moved_to(old: str, renames: Dict[str, str], tree: Tree, snapshot: Dict[str, List[str]]) -> Optional[str]:
+    renamed = _rename_target(old, renames)
+    if renamed:
+        return renamed
+    parent = Path(old).parent
+    same_name = [rel for rel in tree.files.get(Path(old).name, []) if rel != old]
+    if len(same_name) == 1 and (Path(same_name[0]).parent.name == parent.name or Path(same_name[0]).parts[0] == Path(old).parts[0]):
+        return same_name[0]
     children = set(snapshot.get(old, []))
     best, best_score = None, 0.0
-    for path in _walk(root):
-        rel = path.relative_to(root).as_posix()
-        if path.name == Path(old).name and rel != old:
-            return rel
-        if children and path.is_dir() and not old.startswith(rel + "/"):
-            score = len(children & set(os.listdir(path))) / len(children)
+    for rel, entries in tree.dirs.items() if children else ():
+        if rel != "." and not old.startswith(rel + "/"):
+            score = len(children & entries) / len(children)
             if score > best_score:
                 best, best_score = rel, score
     return best if best_score >= 0.5 else None
 
 
-def _snapshot_path(root: Path) -> Path:
-    return store.nsit_dir(root) / "paths.json"
-
-
-def _load_snapshot(root: Path) -> Dict[str, List[str]]:
+def _load(root: Path) -> dict:
     try:
-        return json.loads(_snapshot_path(root).read_text())
+        data = json.loads((store.nsit_dir(root) / "stale.json").read_text())
     except (OSError, ValueError):
-        return {}
+        data = {}
+    return {"paths": data.get("paths", {}), "commands": data.get("commands", []), "shown": data.get("shown", [])}
 
 
-def scan(root: Path, state: dict, related: Optional[List[str]] = None, moves: Optional[Dict[str, str]] = None,
+def _hint(new: str, ref: Ref, root: Path) -> str:
+    base = ref.base.relative_to(root).as_posix()
+    shown = new[len(base) + 1:] if base != "." and new.startswith(base + "/") else new
+    return f" (moved to `{shown}{'/' if ref.token.endswith('/') else ''}`?)"
+
+
+def scan(root: Path, related: Optional[List[str]] = None, moves: Optional[Dict[str, str]] = None,
          files: Optional[List[Path]] = None, commands_only: bool = False) -> List[str]:
-    snapshot = _load_snapshot(root)
-    fresh = dict(snapshot)
-    shown = state.setdefault(SHOWN, [])
-    out = []
+    saved = _load(root)
+    data = copy.deepcopy(saved)
+    snapshot, shown = saved["paths"], data["shown"]
+    out, missing = [], []
     for path in files if files is not None else instruction_files(root):
         for ref in refs(root, path):
             key = f"{ref.file}:{ref.token}"
             if ref.command:
                 problem = command_problem(ref, root)
-                if problem and key not in shown:
+                if problem is None and ref.token not in data["commands"]:
+                    data["commands"].append(ref.token)
+                elif problem and ref.token in saved["commands"] and key not in shown:
                     shown.append(key)
                     out.append(f"{ref.file} line {ref.line} says `{ref.token}` but {problem}.")
                 continue
-            norm = ref.token.lstrip("./").rstrip("/")
-            if _exists(ref, root):
-                if (root / norm).is_dir():
-                    fresh[norm] = sorted(os.listdir(root / norm))[:20]
+            rels = _rels(ref, root)
+            present = next((rel for rel in rels if _exists(root, rel)), None)
+            if present:
+                data["paths"][present] = sorted(os.listdir(root / present))[:20] if (root / present).is_dir() else []
                 continue
             if commands_only or key in shown:
                 continue
-            if related is not None and not any(norm == r or norm.startswith(r + "/") or r.startswith(norm + "/") for r in related):
+            if related is not None and not any(rel == r or rel.startswith(r + "/") or r.startswith(rel + "/") for rel in rels for r in related):
                 continue
-            shown.append(key)
-            new = _moved_to(ref.token, root, moves or {}, snapshot)
-            hint = f" (moved to `{new}{'/' if ref.token.endswith('/') else ''}`?)" if new else ""
-            out.append(f"{ref.file} line {ref.line} points at `{ref.token}` which no longer exists{hint}.")
-    if fresh != snapshot:
-        _snapshot_path(root).write_text(json.dumps(fresh))
+            missing.append((ref, key, rels))
+    renames = {**_git_renames(root), **(moves or {})} if missing else {}
+    ignored = _gitignored(root, [rel for _, _, rels in missing for rel in rels])
+    tree = None
+    for ref, key, rels in missing:
+        known = [rel for rel in rels if rel in snapshot or _rename_target(rel, renames)]
+        if not known or (related is None and any(rel in ignored for rel in rels)):
+            continue
+        tree = tree or _walk(root)
+        shown.append(key)
+        new = _moved_to(known[0], renames, tree, snapshot)
+        out.append(f"{ref.file} line {ref.line} points at `{ref.token}` which no longer exists{_hint(new, ref, root) if new else ''}.")
+    if data != saved:
+        (store.nsit_dir(root) / "stale.json").write_text(json.dumps(data))
     return out
 
 
@@ -228,7 +298,7 @@ def _nudge(lines: List[str]) -> Optional[dict]:
 
 
 def _on_session_start(event: dict, ctx) -> Optional[dict]:
-    return _nudge(scan(ctx.root, ctx.state))
+    return _nudge(scan(ctx.root))
 
 
 def _moves(command: str, root: Path, cwd: Optional[str]) -> Dict[str, Optional[str]]:
@@ -261,15 +331,15 @@ def _on_post_tool(event: dict, ctx) -> Optional[dict]:
         if not moves:
             return None
         known = {src: dst for src, dst in moves.items() if dst}
-        return _nudge(scan(ctx.root, ctx.state, related=list(moves), moves=known))
+        return _nudge(scan(ctx.root, related=list(moves), moves=known))
     if tool not in scope.FILE_TOOLS or not scope.file_path(tool_input):
         return None
     rel = scope.rel_path(ctx.root, event.get("cwd"), scope.file_path(tool_input)) or ""
-    if Path(rel).name in ("package.json", "Makefile"):
-        return _nudge(scan(ctx.root, ctx.state, commands_only=True))
+    if Path(rel).name in ("package.json", *MAKEFILES):
+        return _nudge(scan(ctx.root, commands_only=True))
     target = ctx.root / rel
-    if rel and target in instruction_files(ctx.root):
-        return _nudge(scan(ctx.root, ctx.state, files=[target]))
+    if (Path(rel).name == "CLAUDE.md" or rel.startswith(".claude/rules/")) and target in instruction_files(ctx.root):
+        return _nudge(scan(ctx.root, files=[target]))
     return None
 
 
