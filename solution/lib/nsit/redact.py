@@ -6,14 +6,46 @@ import os
 import re
 from collections import Counter
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple, Union
 
 R = "[REDACTED]"
 NOT_REDACTED = r"(?!\[REDACTED)"
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASS|AUTH")
-KV_NAMES = r"(?:password|passwd|pwd|secret|token|api[_-]?key|auth|authorization|credentials?|private[_-]?key)"
+PLAIN_VALUE = re.compile(r"[A-Za-z_-]+|\d+")
+KEY_NAMES = r"(?:api|access|deploy|secret|private|signing|encryption|master)[_ -]?key"
+KV_NAMES = r"(?:password|passwd|pwd|secret|token|" + KEY_NAMES + r"|auth|authorization|credentials?)"
+PROSE_NAMES = r"(?:password|passwd|pwd|token|secret|" + KEY_NAMES + r"|credentials?|auth)"
+QUOTED = r"\"[^\"\n]*\"|'[^'\n]*'"
 
-PATTERNS: Tuple[Tuple["re.Pattern[str]", str], ...] = tuple(
+
+def _redact_value(prefix: str, value: str) -> str:
+    if value[:1] in "\"'" and len(value) > 1:
+        inner = value[1:-1]
+        return prefix + value if not inner or inner.startswith("[REDACTED") else prefix + value[0] + R + value[0]
+    return prefix + value if value.startswith("[REDACTED") else prefix + R
+
+
+def _secretish(value: str) -> bool:
+    return (
+        len(value) >= 6
+        and bool(re.search(r"[0-9!@#$%^&*+=/~|\\<>{}]", value))
+        and not re.fullmatch(r"[A-Z][A-Z0-9_]*|(?:~|\.|\$)?/.*|\$.*", value)
+    )
+
+
+def _prose(match: "re.Match[str]") -> str:
+    prefix, value = match.group(1), match.group(2)
+    if value[:1] in "\"'":
+        return _redact_value(prefix, value)
+    core = value.rstrip(".!?:)")
+    return prefix + R + value[len(core) :] if _secretish(core) and not core.startswith("[REDACTED") else match.group(0)
+
+
+def _always(match: "re.Match[str]") -> str:
+    return _redact_value(match.group(1), match.group(2))
+
+
+PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], str]]], ...] = tuple(
     (re.compile(pattern), replacement)
     for pattern, replacement in (
         (r"-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY-----|\Z)", R),
@@ -28,14 +60,15 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", str], ...] = tuple(
         (r"\bAIza[0-9A-Za-z_-]{35}", R),
         (r"(?i)(\bbearer\s+)" + NOT_REDACTED + r"[A-Za-z0-9._~+/=-]{16,}", r"\1" + R),
         (
-            r"(?i)(\b[A-Za-z0-9_.-]*" + KV_NAMES + r"[\"']?\s*[:=]\s*[\"']?)" + NOT_REDACTED + r"[^\s\"',;]+",
+            r"(?i)(\baws[^\n]{0,60}?(?:key|secret)[^\n]{0,40}?)(?<![A-Za-z0-9/+])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])",
             r"\1" + R,
         ),
+        (r"(?i)(--(?:password|passwd|token|secret|api[_-]?key)(?:=|\s+))(" + QUOTED + r"|[^\s\"']+)", _always),
+        (r"(?i)(\bmysql(?:dump|admin)?\b[^\n|;&]*?\s-p\s*)(?![-\s])([^\s\"']+)", _always),
+        (r"(?i)(\b[A-Za-z0-9_.-]*" + KV_NAMES + r"[\"']?\s*[:=]\s*)(" + QUOTED + r"|[^\s\"',;]+)", _always),
         (
-            r"(?i)(\b(?:password|passwd|pwd|token|secret|api[_ -]?key|credentials?|auth)\b\W{0,3}(?:\w+\W+){0,3}?(?:is|=|:|to)\s+)"
-            + NOT_REDACTED
-            + r"\S+",
-            r"\1" + R,
+            r"(?i)(\b" + PROSE_NAMES + r"\b\W{0,3}(?:\w+\W+){0,3}?(?:is|=|:)\s+)(" + QUOTED + r"|[^\s\"'`,;]{6,})",
+            _prose,
         ),
     )
 )
@@ -71,8 +104,15 @@ def _known_values(project_root: Optional[str]) -> Dict[str, str]:
                 continue
             for line in lines:
                 name, sep, value = line.strip().removeprefix("export ").partition("=")
-                if sep and not name.startswith("#"):
-                    values[name.strip()] = value.strip().strip("\"'")
+                name, value = name.strip(), value.strip()
+                if not sep or name.startswith("#"):
+                    continue
+                if value[:1] in ("'", '"'):
+                    value = value[1:].split(value[0], 1)[0]
+                else:
+                    value = value.split(" #", 1)[0].strip()
+                if SECRET_NAME.search(name.upper()) or not PLAIN_VALUE.fullmatch(value):
+                    values[name] = value
     return {name: value for name, value in values.items() if len(value) >= 6}
 
 
@@ -89,13 +129,11 @@ def scrub_obj(obj, project_root: Optional[str] = None):
     if isinstance(obj, str):
         return scrub(obj, project_root)
     if isinstance(obj, dict):
-        return {key: scrub_obj(value, project_root) for key, value in obj.items()}
+        return {scrub_obj(key, project_root): scrub_obj(value, project_root) for key, value in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [scrub_obj(value, project_root) for value in obj]
     return obj
 
 
-def contains_secret(text: str) -> bool:
-    if any(pattern.search(text) for pattern, _ in PATTERNS):
-        return True
-    return any(_high_entropy(m.group()) for m in ENTROPY_CANDIDATE.finditer(text))
+def contains_secret(text: str, project_root: Optional[str] = None) -> bool:
+    return scrub(text, project_root) != text

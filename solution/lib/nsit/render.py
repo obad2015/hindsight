@@ -1,15 +1,28 @@
 from __future__ import annotations
 
+import os
 import re
+import stat
+import tempfile
 from pathlib import Path
-from typing import List, Optional
+from typing import List, NamedTuple, Optional
+
+from nsit import redact
 
 START, END = "<!-- nsit:start -->", "<!-- nsit:end -->"
+BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+MANAGED_SUFFIX = re.compile(r" \([^()]*, \d{4}-\d\d-\d\d\)$")
+
+
+class Found(NamedTuple):
+    path: Path
+    index: int
+    line: str
 
 
 def line_for(item: dict) -> str:
     why = f": {item['why']}" if item.get("why") else ""
-    return f"- {item['text']}{why} ({item['who']}, {item['when']})"
+    return f"- {item['text'].rstrip().rstrip('.')}{why} ({item['who']}, {item['when']})"
 
 
 def target_for(item: dict) -> str:
@@ -29,36 +42,60 @@ def _read_lines(path: Path) -> List[str]:
 
 def _write_lines(path: Path, lines: List[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n")
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-nsit-")
+    with os.fdopen(fd, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
 
 
-def _find(lines: List[str], text: str) -> int:
-    wanted = text.strip()
-    for index, line in enumerate(lines):
-        if line.strip() in (wanted, f"- {wanted}"):
-            return index
-    raise LookupError(f"line not found in CLAUDE.md: {wanted}")
+def _rewrite(path: Path, lines: List[str]) -> None:
+    if path.name.startswith("nsit-") and not any(line.startswith("- ") for line in lines):
+        path.unlink(missing_ok=True)
+    else:
+        _write_lines(path, lines)
+
+
+def _matches(line: str, wanted: str) -> bool:
+    body = BULLET.sub("", line).strip()
+    managed = MANAGED_SUFFIX.sub("", body)
+    if wanted in (body.rstrip("."), managed.rstrip(".")):
+        return True
+    return managed != body and managed.startswith(wanted + ":")
+
+
+def find(root: Path, text: str) -> Found:
+    wanted = BULLET.sub("", text).strip().rstrip(".")
+    for path in [root / "CLAUDE.md", *sorted((root / ".claude" / "rules").glob("*.md"))]:
+        for index, line in enumerate(_read_lines(path)):
+            if wanted and _matches(line, wanted):
+                return Found(path, index, line)
+    raise LookupError(f"line not found in CLAUDE.md or .claude/rules: {wanted}")
 
 
 def _add_to_claude_md(lines: List[str], line: str) -> None:
     if START not in lines:
         lines += ["", START, END] if lines else [START, END]
+    elif END not in lines:
+        lines.append(END)
     lines.insert(lines.index(END), line)
 
 
-def place(root: Path, item: dict, replace: Optional[str] = None) -> Path:
+def place(root: Path, item: dict, replace: Optional[Found] = None) -> Path:
     line = line_for(item)
+    if redact.contains_secret(line, str(root)):
+        raise ValueError("line still holds a secret, not written")
     claude_md = root / "CLAUDE.md"
     target = claude_md if target_for(item) == "claude_md" else _rule_file(root, item)
     if replace is not None:
-        lines = _read_lines(claude_md)
-        index = _find(lines, replace)
-        if target == claude_md:
-            lines[index] = line
-            _write_lines(claude_md, lines)
+        lines = _read_lines(replace.path)
+        if replace.path == target:
+            lines[replace.index] = line
+            _write_lines(target, lines)
             return target
-        del lines[index]
-        _write_lines(claude_md, lines)
+        del lines[replace.index]
+        _rewrite(replace.path, lines)
     lines = _read_lines(target)
     if line not in lines:
         if target == claude_md:
@@ -74,8 +111,5 @@ def remove(root: Path, item: dict) -> None:
     if not item.get("file") or not item.get("line"):
         return
     path = root / item["file"]
-    lines = [line for line in _read_lines(path) if line != item["line"]]
-    if path.name.startswith("nsit-") and not any(line.startswith("- ") for line in lines):
-        path.unlink(missing_ok=True)
-    elif path.exists():
-        _write_lines(path, lines)
+    if path.exists():
+        _rewrite(path, [line for line in _read_lines(path) if line != item["line"]])

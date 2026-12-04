@@ -11,9 +11,15 @@ SOLUTION = LIB.parent
 sys.path.insert(0, str(LIB))
 from nsit import store  # noqa: E402
 
+PYBIN = tempfile.TemporaryDirectory()
+os.symlink(sys.executable, Path(PYBIN.name) / "python3")
+TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
+
 
 def _run(args, cwd, stdin="", env=None):
-    full_env = {**os.environ, "PYTHONPATH": str(LIB), **(env or {})}
+    path = PYBIN.name + os.pathsep + os.environ["PATH"]
+    full_env = {**os.environ, "PATH": path, "PYTHONPATH": str(LIB), **(env or {})}
+    full_env.pop("CLAUDE_PROJECT_DIR", None)
     return subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True, env=full_env, timeout=30)
 
 
@@ -32,8 +38,18 @@ class StoreTest(unittest.TestCase):
         self.assertNotEqual(other["id"], first["id"])
         self.assertEqual((self.root / ".claude/nsit/.gitignore").read_text(), "*\n")
 
+    def test_dedupe_needs_same_polarity_scope_and_until(self):
+        until = {"type": "manual", "arg": "", "note": ""}
+        for first, second in (
+            ({"text": "Use npm for scripts"}, {"text": "Never use npm for scripts"}),
+            ({"text": "Leave checkout alone"}, {"text": "Leave checkout alone", "until": until}),
+            ({"text": "Cents only"}, {"text": "Cents only", "scope": {"paths": ["a/**"], "commands": [], "task": []}}),
+        ):
+            with self.subTest(second):
+                self.assertNotEqual(store.add(self.root, first)["id"], store.add(self.root, second)["id"])
+
     def test_secret_never_reaches_disk(self):
-        token = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
+        token = TOKEN
         store.add(self.root, {"text": "deploy token " + token})
         with store.session_state(self.root, "s1") as state:
             state["seen"] = "token is " + token
@@ -76,6 +92,23 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(items["Leave checkout alone"]["target"], "store_only")
         self.assertEqual(_run(nsit + ["forget", items["Use pnpm"]["id"]], self.root).returncode, 0)
         self.assertEqual((self.root / "CLAUDE.md").read_text(), "# Project\n")
+
+    def test_replace_supersedes_managed_line_and_expire_removes_it(self):
+        (self.root / "CLAUDE.md").write_text("# P\n<!-- nsit:start -->\n")
+        nsit = [sys.executable, str(SOLUTION / "bin/nsit")]
+        _run(nsit + ["remember", "--text", "Use yarn.", "--why", "lockfile"], self.root)
+        self.assertIn("- Use yarn: lockfile (", (self.root / "CLAUDE.md").read_text())
+        missing = _run(nsit + ["remember", "--text", "Use bun", "--replace", "Use deno"], self.root)
+        self.assertEqual((missing.returncode, len(store.list(self.root))), (1, 1))
+        out = _run(nsit + ["remember", "--text", "Use pnpm", "--why", "token is " + TOKEN, "--replace", "* Use yarn"],
+                   self.root)
+        self.assertIn("secret value removed", out.stdout)
+        old, new = store.list(self.root, None)
+        self.assertEqual((old["status"], old["superseded_by"]), ("superseded", new["id"]))
+        self.assertEqual(_run(nsit + ["expire", new["id"]], self.root).returncode, 0)
+        claude_md = (self.root / "CLAUDE.md").read_text()
+        self.assertEqual(claude_md, "# P\n<!-- nsit:start -->\n<!-- nsit:end -->\n")
+        self.assertNotIn(TOKEN, (self.root / ".claude/nsit/memory.json").read_text())
 
 
 if __name__ == "__main__":

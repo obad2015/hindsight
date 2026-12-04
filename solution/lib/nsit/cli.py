@@ -5,7 +5,7 @@ import os
 import sys
 from typing import List
 
-from nsit import redact, render, store
+from nsit import enforce, failures, redact, render, scope, store
 
 UNTIL_TYPES = ("date", "branch_merged", "path_exists", "path_absent", "text_absent", "manual")
 
@@ -31,6 +31,8 @@ def _parser() -> argparse.ArgumentParser:
     enforce.add_argument("--tool", required=True)
     enforce.add_argument("--match", required=True)
     enforce.add_argument("--level", choices=("remind", "block"), default="remind")
+    enforce.add_argument("--why", default="")
+    enforce.add_argument("--item")
     learn = sub.add_parser("learn")
     learn.add_argument("--bad", required=True)
     learn.add_argument("--good", required=True)
@@ -40,17 +42,29 @@ def _parser() -> argparse.ArgumentParser:
 
 def _remember(root, args) -> int:
     root_str = str(root)
-    fields = {
-        "text": redact.scrub(args.text, root_str),
-        "why": redact.scrub(args.why, root_str),
+    raw = {
+        "text": args.text,
+        "why": args.why,
         "who": args.who or store.who(root),
         "scope": {"paths": args.scope_paths, "commands": [], "task": args.scope_task},
         "until": {"type": args.until_type, "arg": args.until_arg, "note": ""} if args.until_type else None,
     }
-    if redact.contains_secret(fields["text"] + " " + fields["why"]):
-        print("nsit: not remembered, it looks like a secret", file=sys.stderr)
+    fields = redact.scrub_obj(raw, root_str)
+    if fields != raw:
+        print("nsit: secret value removed; stored without it")
+    try:
+        found = render.find(root, redact.scrub(args.replace, root_str)) if args.replace else None
+    except LookupError as error:
+        print(f"nsit: {error}", file=sys.stderr)
         return 1
     item = store.add(root, fields)
+    if item is None:
+        print("nsit: not remembered, it still looks like a secret", file=sys.stderr)
+        return 1
+    matcher = enforce.suggest_matcher(item["text"])
+    if matcher and not item.get("enforce"):
+        store.update(root, item["id"], enforce=[matcher])
+        print(f"guarding edits to {matcher['match']} (remind, escalates to block on repeats)")
     target = render.target_for(item)
     if target == "store_only":
         store.update(root, item["id"], target=target)
@@ -58,22 +72,28 @@ def _remember(root, args) -> int:
         return 0
     render.remove(root, item)
     try:
-        path = render.place(root, item, replace=args.replace)
-    except LookupError as error:
+        path = render.place(root, item, replace=found)
+    except ValueError as error:
         print(f"nsit: {error}", file=sys.stderr)
         return 1
     rel = str(path.relative_to(root))
     store.update(root, item["id"], target=target, file=rel, line=render.line_for(item))
+    if found is not None:
+        replaced_file = str(found.path.relative_to(root))
+        for old in store.list(root):
+            if old["id"] != item["id"] and (old.get("file"), old.get("line")) == (replaced_file, found.line):
+                store.update(root, old["id"], status="superseded", superseded_by=item["id"])
     print(f"remembered {item['id']} in {rel}: {render.line_for(item)}")
     return 0
 
 
 def _end(root, item_id: str, status: str) -> int:
-    item = store.update(root, item_id, status=status)
-    if item is None:
-        print(f"nsit: no item {item_id}", file=sys.stderr)
-        return 1
-    render.remove(root, item)
+    with store.locked(root):
+        item = store.update(root, item_id, status=status)
+        if item is None:
+            print(f"nsit: no item {item_id}", file=sys.stderr)
+            return 1
+        render.remove(root, item)
     print(f"{status} {item_id}: {item['text']}")
     return 0
 
@@ -92,5 +112,13 @@ def main(argv: List[str]) -> int:
         return _end(root, args.id, "expired")
     if args.command == "forget":
         return _end(root, args.id, "retired")
+    if args.command == "why":
+        return scope.why(root, args.path)
+    if args.command == "enforce":
+        return enforce.cli_enforce(root, args)
+    if args.command == "relax":
+        return enforce.relax(root, args.id)
+    if args.command == "learn":
+        return failures.learn(root, args)
     print(f"nsit {args.command}: not implemented yet", file=sys.stderr)
     return 2

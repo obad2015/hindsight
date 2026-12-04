@@ -9,17 +9,21 @@ import subprocess
 import tempfile
 import time
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator, List, Optional
 
 from nsit import redact
 
 JACCARD_SAME = 0.6
+NEGATION = re.compile(r"\b(?:never|don'?t|do not|no|stop|avoid|instead)\b", re.I)
+LOG_MAX_BYTES = 256_000
 _lock_depth = 0
 
 
 def project_root(cwd: str) -> Path:
+    if os.environ.get("CLAUDE_PROJECT_DIR"):
+        return Path(os.environ["CLAUDE_PROJECT_DIR"]).resolve()
     try:
         top = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=3
@@ -45,6 +49,19 @@ def nsit_dir(root: Path) -> Path:
         path.mkdir(parents=True, exist_ok=True)
         (path / ".gitignore").write_text("*\n")
     return path
+
+
+def log(root: Optional[Path], message: str) -> None:
+    if root is None:
+        return
+    try:
+        path = nsit_dir(root) / "state" / "hook.log"
+        path.parent.mkdir(exist_ok=True)
+        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with open(path, "a") as handle:
+            handle.write(f"{stamp} {redact.scrub(message, str(root))}\n")
+    except Exception:
+        pass
 
 
 @contextlib.contextmanager
@@ -88,7 +105,10 @@ def load(root: Path) -> dict:
 
 def save(root: Path, data: dict) -> None:
     data = redact.scrub_obj(data, str(root))
-    data["items"] = [item for item in data["items"] if not redact.contains_secret(json.dumps(item))]
+    kept = [item for item in data["items"] if redact.scrub_obj(item, str(root)) == item]
+    if len(kept) < len(data["items"]):
+        log(root, "dropped memory item: secret")
+    data["items"] = kept
     with locked(root):
         _write_json(nsit_dir(root) / "memory.json", data)
 
@@ -102,17 +122,24 @@ def _similar(a: str, b: str) -> bool:
     return bool(ta | tb) and len(ta & tb) / len(ta | tb) >= JACCARD_SAME
 
 
-def add(root: Path, item: dict) -> dict:
+def _polarity(text: str) -> set:
+    return {re.sub(r"do not|dont", "don't", word.lower()) for word in NEGATION.findall(text)}
+
+
+def _same(existing: dict, new: dict) -> bool:
+    return (
+        existing["status"] == "active"
+        and _similar(existing["text"], new["text"])
+        and _polarity(existing["text"]) == _polarity(new["text"])
+        and existing["scope"] == new["scope"]
+        and existing["until"] == new["until"]
+    )
+
+
+def add(root: Path, item: dict) -> Optional[dict]:
     with locked(root):
         data = load(root)
         today = date.today().isoformat()
-        for existing in data["items"]:
-            if existing["status"] == "active" and _similar(existing["text"], item["text"]):
-                existing["hits"] += 1
-                existing["when"] = today
-                existing["why"] = item.get("why") or existing["why"]
-                save(root, data)
-                return existing
         new = {
             "id": uuid.uuid4().hex[:8],
             "why": "",
@@ -134,7 +161,18 @@ def add(root: Path, item: dict) -> dict:
             "superseded_by": None,
             **item,
         }
+        new = redact.scrub_obj(new, str(root))
+        if redact.scrub_obj(new, str(root)) != new:
+            log(root, "dropped memory item: secret")
+            return None
         new["text"] = new["text"][:160]
+        for existing in data["items"]:
+            if _same(existing, new):
+                existing["hits"] += 1
+                existing["when"] = today
+                existing["why"] = new["why"] or existing["why"]
+                save(root, data)
+                return existing
         data["items"].append(new)
         save(root, data)
         return new
@@ -167,7 +205,11 @@ def session_state(root: Path, session_id: str) -> Iterator[dict]:
         before = json.dumps(state, sort_keys=True)
         yield state
         if json.dumps(state, sort_keys=True) != before:
-            _write_json(path, redact.scrub_obj(state, str(root)))
+            clean = redact.scrub_obj(state, str(root))
+            kept = {key: value for key, value in clean.items() if redact.scrub_obj(value, str(root)) == value}
+            if len(kept) < len(clean):
+                log(root, "dropped session state: secret")
+            _write_json(path, kept)
 
 
 def delete_state(root: Path, session_id: str) -> None:
@@ -179,3 +221,6 @@ def prune_states(root: Path, max_age_s: int = 86400) -> None:
     for path in state_dir.glob("*.json") if state_dir.is_dir() else ():
         if time.time() - path.stat().st_mtime > max_age_s:
             path.unlink(missing_ok=True)
+    log_path = state_dir / "hook.log"
+    if log_path.is_file() and log_path.stat().st_size > LOG_MAX_BYTES:
+        log_path.unlink(missing_ok=True)

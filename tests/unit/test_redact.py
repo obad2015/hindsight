@@ -10,6 +10,8 @@ from nsit import redact  # noqa: E402
 
 ALNUM = "abcdefghij" + "KLMNOPQRST" + "0123456789"
 RANDOM = "q8Vt2LmZ" + "pR4wXy7N" + "kB3sHd6J" + "fG1cTe5U"
+HEX = "9f86d081" + "884c7d659a2feaa0c55ad015"
+AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"
 
 # (name, text containing the secret, the secret value)
 SECRETS = [
@@ -28,6 +30,10 @@ SECRETS = [
     ("prose_password", "the db password is " + "pumpkin42", "pumpkin42"),
     ("prose_token", "remember the staging token is " + RANDOM[:12] + ", use it", RANDOM[:12]),
     ("entropy", "value " + RANDOM + " end", RANDOM),
+    ("deploy_key_hex", "deploy key is " + HEX, HEX),
+    ("cli_password_flag", "mysql --password " + "hunter2pass db", "hunter2pass"),
+    ("quoted_with_spaces", 'password: "' + "correct horse battery" + '"', "horse"),
+    ("aws_secret", "AWS secret access key is " + AWS_SECRET + " ok", AWS_SECRET),
 ]
 
 READABLE = [
@@ -37,6 +43,9 @@ READABLE = [
     "see src/components/UserProfileCard2.tsx and lib/api/v2/handlers/Invoice9.ts",
     "call getUserProfileByIdentifier2024 first",
     "author: Jane, max_tokens: 1000",
+    "the auth service is deprecated, use sso",
+    "Do not log the token to stdout",
+    "the token is short-lived, refresh it",
 ]
 
 
@@ -57,14 +66,16 @@ class RedactTest(unittest.TestCase):
 
     def test_env_file_and_environment_values(self):
         with tempfile.TemporaryDirectory() as root:
-            Path(root, ".env").write_text("DB_HOST_ALT=valueFromEnv1\n")
+            Path(root, ".env").write_text("DB_HOST_ALT=valueFromEnv1\nNODE_ENV=production\nAPI_TOKEN=valueFromEnv5 # rotate\n")
             Path(root, ".env.local").write_text("export REGION_X='valueFromLocal2'\n")
             Path(root, ".env.example").write_text("SAMPLE=valueFromExample3\n")
             with mock.patch.dict(os.environ, {"NSIT_TEST_SECRET": "valueFromProcess4"}):
-                out = redact.scrub("a valueFromEnv1 b valueFromLocal2 c valueFromExample3 d valueFromProcess4", root)
+                text = "a valueFromEnv1 b valueFromLocal2 c valueFromExample3 d valueFromProcess4 production valueFromEnv5"
+                out = redact.scrub(text, root)
         self.assertEqual(
             out,
-            "a [REDACTED:DB_HOST_ALT] b [REDACTED:REGION_X] c valueFromExample3 d [REDACTED:NSIT_TEST_SECRET]",
+            "a [REDACTED:DB_HOST_ALT] b [REDACTED:REGION_X] c valueFromExample3 d [REDACTED:NSIT_TEST_SECRET]"
+            " production [REDACTED:API_TOKEN]",
         )
 
 

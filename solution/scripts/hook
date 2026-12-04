@@ -1,7 +1,7 @@
 #!/bin/sh
 [ "$NSIT_CHILD" = 1 ] && exit 0
-if ! python3 -c 0 >/dev/null 2>&1; then
-  [ "$1" = SessionStart ] && echo '{"systemMessage": "never-say-it-twice: python3 not found, plugin inactive"}'
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+  [ "$1" = SessionStart ] && echo '{"systemMessage": "never-say-it-twice: python3 >= 3.9 not found, plugin inactive"}'
   exit 0
 fi
 PYTHONPATH="$(dirname "$0")/../lib" python3 -m nsit.hookmain "$1"

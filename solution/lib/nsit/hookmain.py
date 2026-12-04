@@ -6,14 +6,15 @@ import os
 import sys
 import traceback
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from nsit import capture, enforce, expiry, failures, redact, scope, stale, store
 
-MODULES = (capture, scope, enforce, expiry, stale, failures)
+MODULES = (expiry, capture, scope, enforce, stale, failures)
 DECISION_RANK = {"allow": 1, "ask": 2, "deny": 3}
+TOP_LEVEL = ("systemMessage", "decision", "reason")
+WITHHELD = "[never-say-it-twice: text withheld, it held a secret]"
 Handler = Callable[[dict, "Ctx"], Optional[dict]]
 
 
@@ -43,19 +44,6 @@ def _session_end(event: dict, ctx: Ctx) -> None:
 CORE: Dict[str, Handler] = {"SessionStart": _session_start, "SessionEnd": _session_end}
 
 
-def log(root: Optional[Path], message: str) -> None:
-    if root is None:
-        return
-    try:
-        path = store.nsit_dir(root) / "state" / "hook.log"
-        path.parent.mkdir(exist_ok=True)
-        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with open(path, "a") as handle:
-            handle.write(f"{stamp} {redact.scrub(message, str(root))}\n")
-    except OSError:
-        pass
-
-
 def handlers_for(event_name: str) -> List[Handler]:
     found = [module.HANDLERS[event_name] for module in MODULES if event_name in module.HANDLERS]
     return [CORE[event_name], *found] if event_name in CORE else found
@@ -70,6 +58,9 @@ def merge(outputs: List[dict]) -> dict:
         merged["additionalContext"] = "\n\n".join(contexts)
     if messages:
         merged["systemMessage"] = "\n".join(messages)
+    if any(out.get("decision") == "block" for out in outputs):
+        merged["decision"] = "block"
+        merged["reason"] = "\n".join(out["reason"] for out in outputs if out.get("decision") == "block" and out.get("reason"))
     if decisions:
         top = max(DECISION_RANK[out["permissionDecision"]] for out in decisions)
         winners = [out for out in decisions if DECISION_RANK[out["permissionDecision"]] == top]
@@ -81,22 +72,29 @@ def merge(outputs: List[dict]) -> dict:
 
 
 def to_hook_json(event_name: str, merged: dict) -> dict:
-    out: dict = {}
-    if "systemMessage" in merged:
-        out["systemMessage"] = merged.pop("systemMessage")
+    out = {key: merged.pop(key) for key in TOP_LEVEL if key in merged}
     if merged:
         out["hookSpecificOutput"] = {"hookEventName": event_name, **merged}
     return out
 
 
+def _safe(obj, root: Optional[Path]):
+    if isinstance(obj, str):
+        text = redact.scrub(obj, str(root) if root else None)
+        if redact.contains_secret(text, str(root) if root else None):
+            store.log(root, "withheld hook output: secret")
+            return WITHHELD
+        return text
+    if isinstance(obj, dict):
+        return {key: _safe(value, root) for key, value in obj.items()}
+    if isinstance(obj, list):
+        return [_safe(value, root) for value in obj]
+    return obj
+
+
 def emit(out: dict, root: Optional[Path]) -> None:
-    if not out:
-        return
-    text = json.dumps(redact.scrub_obj(out, str(root) if root else None))
-    if redact.contains_secret(text):
-        log(root, "dropped hook output: secret")
-        return
-    sys.stdout.write(text + "\n")
+    if out:
+        sys.stdout.write(json.dumps(_safe(out, root)) + "\n")
 
 
 def run(event_name: str, event: dict, root: Path) -> None:
@@ -108,9 +106,9 @@ def run(event_name: str, event: dict, root: Path) -> None:
             try:
                 outputs.append(handler(event, ctx) or {})
             except Exception:
-                log(root, f"{event_name} {getattr(handler, '__module__', '')}: {traceback.format_exc()}")
+                store.log(root, f"{event_name} {getattr(handler, '__module__', '')}: {traceback.format_exc()}")
     if os.environ.get("NSIT_DEBUG") == "1":
-        log(root, f"{event_name} ok, {len(outputs)} handlers")
+        store.log(root, f"{event_name} ok, {len(outputs)} handlers")
     emit(to_hook_json(event_name, merge(outputs)), root)
 
 
@@ -122,7 +120,7 @@ def main(argv: List[str]) -> int:
         root = store.project_root(event.get("cwd") or os.getcwd())
         run(event_name, event, root)
     except Exception:
-        log(root, traceback.format_exc())
+        store.log(root, traceback.format_exc())
     return 0
 
 
