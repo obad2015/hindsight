@@ -169,7 +169,20 @@ def _git_renames(root: Path) -> Dict[str, str]:
             parts = line.split("\t")
             if len(parts) == 3 and parts[0].startswith("R"):
                 renames.setdefault(parts[1], parts[2])
+    untracked: Dict[str, List[str]] = {}
+    for rel in _git_lines(root, "ls-files", "--others", "--exclude-standard"):
+        untracked.setdefault(Path(rel).name, []).append(rel)
+    for rel in _git_lines(root, "ls-files", "--deleted"):
+        if len(untracked.get(Path(rel).name, [])) == 1:
+            renames.setdefault(rel, untracked[Path(rel).name][0])
     return renames
+
+
+def _git_lines(root: Path, *args: str) -> List[str]:
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=2).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
 
 
 def _gitignored(root: Path, rels: List[str]) -> set:
@@ -276,9 +289,12 @@ def scan(root: Path, related: Optional[List[str]] = None, moves: Optional[Dict[s
             missing.append((ref, key, rels))
     renames = {**_git_renames(root), **(moves or {})} if missing else {}
     ignored = _gitignored(root, [rel for _, _, rels in missing for rel in rels])
+    head = set(_git_lines(root, "ls-tree", "-r", "--name-only", "HEAD")) if missing else set()
+    head |= {parent.as_posix() for rel in head for parent in Path(rel).parents}
     tree = None
     for ref, key, rels in missing:
-        known = [rel for rel in rels if rel in snapshot or _rename_target(rel, renames)]
+        known = [rel for rel in rels if rel in snapshot or _rename_target(rel, renames)
+                 or any(rel + ext in head for ext in ("", *EXTENSIONS))]
         if not known or (related is None and any(rel in ignored for rel in rels)):
             continue
         tree = tree or _walk(root)

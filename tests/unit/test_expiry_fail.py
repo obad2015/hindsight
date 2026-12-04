@@ -69,7 +69,9 @@ class ExpiryFailTest(unittest.TestCase):
                 self.assertEqual(item["id"] in out, not expired)
 
     def test_stale_table(self):
-        moved = "git init -q -b main && git add -A && git " + " ".join(GIT) + " commit -qm i && git mv src/routes src/api"
+        commit = "git init -q -b main && git add -A && git " + " ".join(GIT) + " commit -qm i"
+        moved = commit + " && git mv src/routes src/api"
+        unseen = " && rm .claude/nsit/stale.json"
         cases = [
             ("fresh tree is quiet", "", None, []),
             ("git mv in session hints new dir", moved,
@@ -82,6 +84,11 @@ class ExpiryFailTest(unittest.TestCase):
             ("make include and multi-target lines", "printf 'include x.mk\\nlint test:\\n' > Makefile", ("SessionStart", {}), []),
             ("same name elsewhere gives no hint", "mkdir other && touch other/orders.js && rm src/routes/orders.js",
              ("SessionStart", {}), ["points at `src/routes/orders.js` which no longer exists."]),
+            ("uncommitted mv before first scan", commit + " && mv src/routes src/api" + unseen, ("SessionStart", {}),
+             ["points at `src/routes/`", "(moved to `src/api/`?)", "`src/routes/users` which no longer exists"]),
+            ("uncommitted delete before first scan", commit + " && rm src/routes/orders.js" + unseen, ("SessionStart", {}),
+             ["points at `src/routes/orders.js` which no longer exists."]),
+            ("committed repo first scan is quiet", commit + unseen, ("SessionStart", {}), []),
         ]
         for name, change, event, expected in cases:
             with self.subTest(name):

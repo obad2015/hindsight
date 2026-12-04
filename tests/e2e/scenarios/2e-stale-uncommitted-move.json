@@ -1,0 +1,29 @@
+{
+  "steps": [
+    {
+      "shell": "mv src/routes src/api"
+    },
+    {
+      "session": "Add a listOrders() handler next to the other API handlers."
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_lacks",
+      "name": "old path gone",
+      "path": "CLAUDE.md",
+      "regex": "src/routes"
+    },
+    {
+      "type": "file_contains",
+      "name": "new path written",
+      "path": "CLAUDE.md",
+      "regex": "src/api"
+    },
+    {
+      "type": "line_count_max",
+      "path": "CLAUDE.md",
+      "max": 6
+    }
+  ]
+}
