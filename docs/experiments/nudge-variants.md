@@ -71,3 +71,31 @@ Keep **V1 as default for now**; next candidate is a hybrid: **V2 for decisions +
 - The correction nudge carries real weight: V2's one failure (6, run 2) was Claude recording the correction with `nsit learn` instead of `nsit enforce`, so the later hand edit of `src/gen/` was not blocked. V1/V3 point at `nsit enforce` and passed 2/2.
 - V3's heuristic never fired: 0 `pending` items across 74 sessions (Claude always remembered first, or the first decision sentence lacked a high-precision word), so it adds risk and code with no measured gain.
 - Cost and wall time are flat across variants (within 2%); the choice is about recall vs noise, not price. n=2 per cell: the hybrid needs its own run before it replaces V1.
+
+## Confirmation run (hybrid vs V1)
+
+- Change: default `NSIT_NUDGE` is now hybrid = standing instruction + briefing, correction and done nudges, no decision nudge. `NSIT_NUDGE=v1` adds the decision nudge back. V2 and V3 (Stop-time `pending` capture) are removed.
+- Standing instruction gained one sentence: a convention, ownership, temporary hold or reason said in passing mid-task is recorded before the turn ends.
+- Plugin: snapshot `cp -R solution ~/.cache/nsit-hybrid/solution`. Runner: `tests/e2e/run --judge C --jobs 6 --repeat 3 [--env NSIT_NUDGE=v1]`, 11 scenarios x 3 repeats x 2 variants = 66 runs, 162 sessions, Sonnet.
+- Spend: $9.11 ($4.59 hybrid, $4.52 V1).
+
+| scenario | hybrid | V1 | UPS injections hybrid / V1 | remember calls hybrid / V1 |
+|---|---|---|---|---|
+| 1-remember-why | 3/3 | 3/3 | 0 / 3 | 3 / 3 |
+| 2a-until-merged | 3/3 | 3/3 | 0 / 3 | 6 / 6 |
+| 2b-freeze-over | 3/3 | 3/3 | 3 / 6 | 3 / 3 |
+| 5a-replace-not-append | 3/3 | 3/3 | 0 / 3 | 3 / 3 |
+| 6-block-repeat-violation | 3/3 | 3/3 | 3 / 3 | 0 / 0 |
+| 8-chit-chat-control | 3/3 | 3/3 | 0 / 0 | 0 / 0 |
+| 9a-buried-cents | 3/3 | 3/3 | 0 / 0 | 3 / 4 |
+| 9b-ownership-until | 3/3 | 3/3 | 0 / 3 | 3 / 4 |
+| 9c-reason-later | 3/3 | 3/3 | 0 / 0 | 10 / 11 |
+| 9d-noise-control | 3/3 | 3/3 | 0 / 3 | 0 / 0 |
+| 10a-correction-blocks-next-time | 3/3 | 3/3 | 3 / 3 | 0 / 0 |
+| **total** | **33/33** | **33/33** | **9 / 27** | **31 / 34** |
+| cost $ | 4.59 | 4.52 | | |
+
+- UPS injections by kind: hybrid 6 correction + 3 done; V1 18 decision + 6 correction + 3 done.
+- V1's decision nudge fired on every 9d noise run (3/3, all false); hybrid sent none there.
+
+**Default kept: hybrid.** Same pass rate on every scenario (no scenario worse by any margin), same cost (+1.5%), one third of the per-prompt injections, zero false decision nudges. V1's 3 extra remember calls (9a, 9b, 9c) changed no outcome: every recall check passed in both.

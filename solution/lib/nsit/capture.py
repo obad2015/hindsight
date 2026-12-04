@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import List, Optional
 
-from nsit import cli, redact, store
+from nsit import cli, redact
 
 REMEMBER = (
     'nsit remember --text "<rule>" --why "<their reason>" [--scope-paths "<glob>"] '
@@ -16,7 +16,7 @@ REMEMBER = (
 )
 ALONE = "Run each nsit command on its own, not chained with ; && or $(...), and single-quote text with backticks."
 STANDING = f"""never-say-it-twice keeps this project's decisions as memory through the `nsit` CLI (on PATH; remember, list, why, learn, enforce are pre-approved).
-- When the user states a decision, convention, preference, a "from now on" rule or the reason behind a habit, it is recorded once with: {REMEMBER}
+- When the user states a decision, convention, preference, a "from now on" rule or the reason behind a habit, it is recorded once with: {REMEMBER}. A lasting convention, ownership, temporary hold or reason said in passing mid-task is recorded too, before the turn ends.
 - A rule for one folder or file type takes --scope-paths and lands in .claude/rules/, not root CLAUDE.md. A temporary rule takes --until-type.
 - When a CLAUDE.md line already says something this contradicts or updates, that exact line goes to --replace, so no contradiction is appended.
 - Secret values never go into memory: only the variable name or where it lives.
@@ -51,8 +51,6 @@ DECISION = re.compile(
     r"no exceptions|until|till|turf|owns|owner of|ask \w+ before|leave (?:\S+ ){1,4}?alone)\b",
     re.I,
 )
-HIGH_PRECISION = re.compile(r"\b(?:from now on|always|never|we use|until|till)\b", re.I)
-BECAUSE = re.compile(r"\b(?:because|since|the reason (?:is|being))\b\s*(.+)", re.I)
 
 
 def nsit_argv(command: str) -> Optional[List[str]]:
@@ -78,8 +76,7 @@ def _item_line(item: dict) -> str:
     until = item.get("until") or {}
     condition = f"; until {until['type']} {until.get('arg', '')}".rstrip() if until.get("type") else ""
     task = f"; task {', '.join(item['scope']['task'])}" if item["scope"].get("task") else ""
-    pending = " (auto-captured, unconfirmed: nsit remember it or nsit forget it)" if item.get("kind") == "pending" else ""
-    return f"- [{item['id']}] {item['text']}{why} ({item['who']}, {item['when']}{condition}{task}){pending}"
+    return f"- [{item['id']}] {item['text']}{why} ({item['who']}, {item['when']}{condition}{task})"
 
 
 def _session_start(event: dict, ctx) -> dict:
@@ -110,14 +107,11 @@ def _own_nsit() -> bool:
 
 
 def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
-    variant = os.environ.get("NSIT_NUDGE", "v1")
-    if variant == "v2":
-        return None
     prompt = CHITCHAT.sub(" ", event.get("prompt") or "")
     every = sentences_of(prompt)
     sentences = [s for s in every if not s.endswith("?")]
     correction = _first_hit(CORRECTION, every)
-    decision = _first_hit(DECISION, sentences)
+    decision = _first_hit(DECISION, sentences) if os.environ.get("NSIT_NUDGE") == "v1" else ""
     done = done_sentence(sentences)
     nudges = []
     if correction:
@@ -140,9 +134,6 @@ def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
             f'never-say-it-twice: the user said "{done[:160]}". If that meets the condition of a kept rule, it ends '
             f"with `nsit expire <id>`. {ALONE} Active temporary rules:\n{listing}"
         )
-    if variant == "v3" and HIGH_PRECISION.search(decision) and not correction:
-        because = BECAUSE.search(prompt)
-        ctx.state["pending"] = {"text": decision[:160], "why": because.group(1)[:160] if because else ""}
     return {"additionalContext": "\n\n".join(nudges)} if nudges else None
 
 
@@ -179,7 +170,6 @@ def _post_tool_use(event: dict, ctx) -> Optional[dict]:
     kept = re.search(r"remembered \w+ in (.+?)(?:: | \(store only\))", stdout)
     if argv[1] != "remember" or not kept:
         return None
-    ctx.state.pop("pending", None)
     try:
         args = cli._parser().parse_args(argv[1:])
     except SystemExit:
@@ -187,16 +177,9 @@ def _post_tool_use(event: dict, ctx) -> Optional[dict]:
     return {"systemMessage": f"never-say-it-twice kept: {args.text} -> {kept.group(1)}"}
 
 
-def _stop(event: dict, ctx) -> None:
-    pending = ctx.state.pop("pending", None)
-    if pending:
-        store.add(ctx.root, {**pending, "who": ctx.who, "kind": "pending", "source": "heuristic", "session": ctx.session_id})
-
-
 HANDLERS = {
     "SessionStart": _session_start,
     "UserPromptSubmit": _user_prompt_submit,
     "PreToolUse": _pre_tool_use,
     "PostToolUse": _post_tool_use,
-    "Stop": _stop,
 }

@@ -6,11 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
 HOOK = LIB.parent / "scripts" / "hook"
 sys.path.insert(0, str(LIB))
-from nsit import capture, store  # noqa: E402
+from nsit import capture  # noqa: E402
 
 TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
 BIN = str(LIB.parent / "bin")
@@ -51,8 +52,8 @@ PROMPTS = {
 }
 
 
-def _hook(root, name, event, variant="v1", path=BIN):
-    env = {**os.environ, "NSIT_NUDGE": variant, "PATH": f"{path}:{os.environ['PATH']}"}
+def _hook(root, name, event, path=BIN):
+    env = {**os.environ, "PATH": f"{path}:{os.environ['PATH']}"}
     env.pop("CLAUDE_PROJECT_DIR", None)
     payload = json.dumps({"cwd": str(root), "session_id": "s1", **event})
     out = subprocess.run([str(HOOK), name], input=payload, capture_output=True, text=True, env=env, timeout=30).stdout
@@ -71,11 +72,12 @@ class CaptureTest(unittest.TestCase):
 
     def test_prefilter(self):
         ctx = SimpleNamespace(memory={"items": []}, state={})
-        for prompt, kind in PROMPTS.items():
-            with self.subTest(prompt):
+        for variant, prompt, kind in [(v, p, k) for v in ("v1", "hybrid") for p, k in PROMPTS.items()]:
+            expected = [] if kind is None or (kind == "decision" and variant != "v1") else [kind]
+            with self.subTest(variant=variant, prompt=prompt), mock.patch.dict(os.environ, {"NSIT_NUDGE": variant}):
                 out = capture._user_prompt_submit({"prompt": prompt}, ctx) or {}
                 found = [k for k, marker in MARKERS.items() if marker in out.get("additionalContext", "")]
-                self.assertEqual(found, [kind] if kind else [])
+                self.assertEqual(found, expected)
 
     def test_hook_outputs(self):
         cases = [
@@ -121,18 +123,6 @@ class CaptureTest(unittest.TestCase):
         fake.write_text("#!/bin/sh\n")
         fake.chmod(0o755)
         self.assertEqual(_hook(self.root, "PreToolUse", _bash("nsit list"), path=str(self.root)), {})
-
-    def test_v3_stores_ignored_decision_and_briefs_it(self):
-        prompt = {"prompt": "From now on use date-fns because moment bloats the bundle."}
-        self.assertEqual(_hook(self.root, "UserPromptSubmit", {"prompt": "Hi there."}, "v3"), {})
-        _hook(self.root, "UserPromptSubmit", prompt, "v3")
-        _hook(self.root, "PostToolUse", {**_bash("nsit list"), "tool_response": {"stdout": ""}}, "v3")
-        _hook(self.root, "Stop", {}, "v3")
-        [item] = store.list(self.root)
-        self.assertEqual((item["kind"], item["why"]), ("pending", "moment bloats the bundle."))
-        brief = _hook(self.root, "SessionStart", {"source": "startup"})["hookSpecificOutput"]["additionalContext"]
-        self.assertIn(f"[{item['id']}] From now on use date-fns", brief)
-        self.assertLess(len(brief.splitlines()), 15)
 
 
 if __name__ == "__main__":
