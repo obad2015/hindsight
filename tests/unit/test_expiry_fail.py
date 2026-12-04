@@ -1,0 +1,122 @@
+import contextlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
+sys.path.insert(0, str(LIB))
+from nsit import failures, hookmain, store  # noqa: E402
+
+GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
+CLAUDE = "# Shop\n- Run tests with `make test`.\n- API handlers live in `src/routes/`.\n- Use `npm run lint`.\n"
+
+
+class ExpiryFailTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    def sh(self, *commands):
+        for command in commands:
+            subprocess.run(command, shell=True, cwd=self.root, check=True, capture_output=True)
+
+    def git_repo(self):
+        self.sh("git init -q -b main", f"git {' '.join(GIT)} commit -q --allow-empty -m init",
+                "git checkout -qb maria/billing-refactor", f"git {' '.join(GIT)} commit -q --allow-empty -m wip",
+                "git checkout -q main")
+
+    def hook(self, name, event, session="s1"):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            hookmain.run(name, {**event, "session_id": session, "cwd": str(self.root)}, self.root)
+        data = json.loads(out.getvalue() or "{}")
+        return json.dumps(data)
+
+    def test_expiry_table(self):
+        cases = [
+            ("date past", {"type": "date", "arg": "2020-01-01"}, None, True),
+            ("date future", {"type": "date", "arg": "2999-01-01"}, None, False),
+            ("path exists", {"type": "path_exists", "arg": "done.flag"}, "touch done.flag", True),
+            ("path absent not yet", {"type": "path_absent", "arg": "old"}, "mkdir old", False),
+            ("manual", {"type": "manual", "arg": "redesign"}, None, False),
+            ("branch unmerged", {"type": "branch_merged", "arg": "Maria's refactor"}, "GIT", False),
+            ("branch merged", {"type": "branch_merged", "arg": "maria/billing-refactor"},
+             f"GIT;git {' '.join(GIT)} merge -q --no-ff maria/billing-refactor -m m", True),
+            ("manual naming a merged branch", {"type": "manual", "arg": "Maria's refactor is merged"},
+             f"GIT;git {' '.join(GIT)} merge -q --no-ff maria/billing-refactor -m m", True),
+        ]
+        for name, until, setup, expired in cases:
+            with self.subTest(name):
+                self.setUp()
+                for step in (setup or "").split(";"):
+                    self.git_repo() if step == "GIT" else self.sh(step) if step else None
+                item = store.add(self.root, {"text": "Don't touch src/billing/", "until": until, "target": "store_only"})
+                out = self.hook("SessionStart", {})
+                self.assertEqual(store.list(self.root, None)[0]["status"], "expired" if expired else "active")
+                self.assertEqual("expired: Don't touch src/billing/" in out, expired)
+                self.assertEqual(item["id"] in out, not expired)
+
+    def test_stale_table(self):
+        moved = "git init -q -b main && git add -A && git " + " ".join(GIT) + " commit -qm i && git mv src/routes src/api"
+        cases = [
+            ("fresh tree is quiet", "", None, []),
+            ("git mv in session hints new dir", moved,
+             ("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "git mv src/routes src/api"}}),
+             ["CLAUDE.md line 3 points at `src/routes/`", "(moved to `src/api/`?)"]),
+            ("external rename without git via snapshot", "mv src/routes src/handlers", ("SessionStart", {}),
+             ["moved to `src/handlers/`?"]),
+            ("missing make target and npm script", "printf 'gen:\\n' > Makefile && echo '{}' > package.json",
+             ("SessionStart", {}), ["Makefile has no `test` target", "package.json has no `lint` script"]),
+        ]
+        for name, change, event, expected in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.sh("mkdir -p src/routes && touch src/routes/orders.js src/routes/users.js",
+                        "printf 'test:\\nlint:\\n' > Makefile", """echo '{"scripts":{"lint":"x"}}' > package.json""")
+                (self.root / "CLAUDE.md").write_text(CLAUDE)
+                self.assertNotIn("stale", self.hook("SessionStart", {}, "s0"))
+                if change:
+                    self.sh(change)
+                out = self.hook(*event) if event else ""
+                for text in expected:
+                    self.assertIn(text, out)
+                if event:
+                    self.assertNotIn("stale", self.hook(*event))
+
+    def test_failure_nudge_pair_stop_once_and_learn(self):
+        bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
+        out = self.hook("PostToolUseFailure", {**bash, "error": "Exit code 1\nError: TEST_DB_URL is not set."})
+        self.assertIn("nsit learn --bad 'npm test'", out)
+        piped = {"tool_name": "Bash", "tool_input": {"command": "cat package.json; npm test 2>&1 | tail -5"},
+                 "tool_response": {"stdout": "{}\nError: TEST_DB_URL is not set.", "stderr": ""}}
+        self.assertIn("nsit learn --bad 'npm test'", self.hook("PostToolUse", piped, "p2"))
+        grep_last = {"tool_name": "Bash", "tool_input": {"command": "git mv a b && grep -rn x ."}, "error": "Exit code 1"}
+        self.assertEqual(self.hook("PostToolUseFailure", grep_last, "p3"), "{}")
+        self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "cat Makefile"}})
+        self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "make test"}})
+        stop = json.loads(self.hook("Stop", {"stop_hook_active": False}))
+        self.assertEqual(stop["decision"], "block")
+        self.assertIn("`make test` worked", stop["reason"])
+        self.assertEqual(self.hook("Stop", {"stop_hook_active": False}), "{}")
+
+        (self.root / "CLAUDE.md").write_text("# Shop\n- Use npm for scripts.\n")
+        args = type("Args", (), {"bad": "npm test", "good": "make test", "why": "tests need TEST_DB_URL", "replace": "Use npm for scripts."})
+        with contextlib.redirect_stdout(io.StringIO()):
+            failures.learn(self.root, args)
+        self.assertRegex((self.root / "CLAUDE.md").read_text(), r"^# Shop\n- Use `make test`, not `npm test`: tests need TEST_DB_URL \(.*\)\n$")
+        match = store.list(self.root)[0]["enforce"][0]["match"]
+        self.assertEqual([bool(re.search(match, c)) for c in ("npm test", "npm run test -- -x", "npm testing")], [True, True, False])
+        denied = self.hook("PreToolUse", bash, "s2")
+        self.assertIn('"permissionDecision": "deny"', denied)
+        self.sh("printf 'test:\\n' > Makefile")
+        self.assertNotIn("stale", self.hook("SessionStart", {}, "s3"))
+
+
+if __name__ == "__main__":
+    unittest.main()
