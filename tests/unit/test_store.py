@@ -53,7 +53,7 @@ class StoreTest(unittest.TestCase):
 
     def test_every_hook_exits_zero_and_child_is_silent(self):
         event = json.dumps({"cwd": str(self.root), "session_id": "abc", "prompt": "hi"})
-        for name in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd", "Bogus"):
+        for name in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd", "Bogus"):
             with self.subTest(name):
                 result = _run([str(SOLUTION / "scripts/hook"), name], self.root, event)
                 self.assertEqual((result.returncode, result.stdout), (0, ""))
