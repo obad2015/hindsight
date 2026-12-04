@@ -1,0 +1,72 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "solution" / "lib"))
+from nsit import redact  # noqa: E402
+
+ALNUM = "abcdefghij" + "KLMNOPQRST" + "0123456789"
+RANDOM = "q8Vt2LmZ" + "pR4wXy7N" + "kB3sHd6J" + "fG1cTe5U"
+
+# (name, text containing the secret, the secret value)
+SECRETS = [
+    ("anthropic", "key " + "sk-" + "ant-api03-" + ALNUM, "sk-" + "ant-api03-" + ALNUM),
+    ("github", "gh" + "p_" + ALNUM + "abcdef", "gh" + "p_" + ALNUM + "abcdef"),
+    ("npm", "np" + "m_" + ALNUM + "ab", "np" + "m_" + ALNUM + "ab"),
+    ("aws_key_id", "id AK" + "IA" + "ABCDEFGHIJKLMNOP here", "AK" + "IA" + "ABCDEFGHIJKLMNOP"),
+    ("slack", "xo" + "xb-1234567890-" + ALNUM, "xo" + "xb-1234567890-" + ALNUM),
+    ("pem", "-----BEGIN " + "RSA PRIVATE KEY-----\n" + ALNUM + "\n-----END RSA PRIVATE KEY-----", ALNUM),
+    ("url_creds", "postgres://admin:" + "pumpkin42" + "@db.local/app", "pumpkin42"),
+    ("bearer", "Authorization: " + "Bear" + "er " + ALNUM, ALNUM),
+    ("jwt", "ey" + "JhbGciOiJIUzI1NiJ9.ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0.abc", "JzdWIiOiIxMjM0NTY3ODkwIn0"),
+    ("stripe", "sk" + "_live_" + ALNUM, "sk" + "_live_" + ALNUM),
+    ("google", "AI" + "za" + ALNUM + "12345", "AI" + "za" + ALNUM + "12345"),
+    ("key_value", "DB_PASSWORD=" + "hunter2hunter2", "hunter2hunter2"),
+    ("prose_password", "the db password is " + "pumpkin42", "pumpkin42"),
+    ("prose_token", "remember the staging token is " + RANDOM[:12] + ", use it", RANDOM[:12]),
+    ("entropy", "value " + RANDOM + " end", RANDOM),
+]
+
+READABLE = [
+    "commit 3f786850e387550fdab836ed7e6dc881de23001b fixed it",
+    "sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "id 123e4567-e89b-12d3-a456-426614174000 in code",
+    "see src/components/UserProfileCard2.tsx and lib/api/v2/handlers/Invoice9.ts",
+    "call getUserProfileByIdentifier2024 first",
+    "author: Jane, max_tokens: 1000",
+]
+
+
+class RedactTest(unittest.TestCase):
+    def test_secrets_are_scrubbed(self):
+        for name, text, value in SECRETS:
+            with self.subTest(name):
+                self.assertTrue(redact.contains_secret(text))
+                out = redact.scrub(text)
+                self.assertNotIn(value, out)
+                self.assertFalse(redact.contains_secret(out))
+
+    def test_readable_text_is_kept(self):
+        for text in READABLE:
+            with self.subTest(text):
+                self.assertEqual(redact.scrub(text), text)
+                self.assertFalse(redact.contains_secret(text))
+
+    def test_env_file_and_environment_values(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, ".env").write_text("DB_HOST_ALT=valueFromEnv1\n")
+            Path(root, ".env.local").write_text("export REGION_X='valueFromLocal2'\n")
+            Path(root, ".env.example").write_text("SAMPLE=valueFromExample3\n")
+            with mock.patch.dict(os.environ, {"NSIT_TEST_SECRET": "valueFromProcess4"}):
+                out = redact.scrub("a valueFromEnv1 b valueFromLocal2 c valueFromExample3 d valueFromProcess4", root)
+        self.assertEqual(
+            out,
+            "a [REDACTED:DB_HOST_ALT] b [REDACTED:REGION_X] c valueFromExample3 d [REDACTED:NSIT_TEST_SECRET]",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

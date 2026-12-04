@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+import uuid
+from datetime import date
+from pathlib import Path
+from typing import Iterator, List, Optional
+
+from nsit import redact
+
+JACCARD_SAME = 0.6
+_lock_depth = 0
+
+
+def project_root(cwd: str) -> Path:
+    try:
+        top = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=3
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        top = ""
+    return Path(top or cwd).resolve()
+
+
+def who(root: Path) -> str:
+    try:
+        name = subprocess.run(
+            ["git", "-C", str(root), "config", "user.name"], capture_output=True, text=True, timeout=3
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        name = ""
+    return name or os.environ.get("USER") or "user"
+
+
+def nsit_dir(root: Path) -> Path:
+    path = root / ".claude" / "nsit"
+    if not path.is_dir():
+        path.mkdir(parents=True, exist_ok=True)
+        (path / ".gitignore").write_text("*\n")
+    return path
+
+
+@contextlib.contextmanager
+def locked(root: Path) -> Iterator[None]:
+    global _lock_depth
+    if _lock_depth:
+        _lock_depth += 1
+        try:
+            yield
+        finally:
+            _lock_depth -= 1
+        return
+    with open(nsit_dir(root) / ".lock", "w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        _lock_depth = 1
+        try:
+            yield
+        finally:
+            _lock_depth = 0
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+
+
+def _read_json(path: Path, default: dict) -> dict:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    with os.fdopen(fd, "w") as handle:
+        json.dump(data, handle, indent=2)
+    os.replace(tmp, path)
+
+
+def load(root: Path) -> dict:
+    return _read_json(root / ".claude" / "nsit" / "memory.json", {"version": 1, "items": []})
+
+
+def save(root: Path, data: dict) -> None:
+    data = redact.scrub_obj(data, str(root))
+    data["items"] = [item for item in data["items"] if not redact.contains_secret(json.dumps(item))]
+    with locked(root):
+        _write_json(nsit_dir(root) / "memory.json", data)
+
+
+def _tokens(text: str) -> set:
+    return set(re.findall(r"[a-z0-9_./-]+", text.lower()))
+
+
+def _similar(a: str, b: str) -> bool:
+    ta, tb = _tokens(a), _tokens(b)
+    return bool(ta | tb) and len(ta & tb) / len(ta | tb) >= JACCARD_SAME
+
+
+def add(root: Path, item: dict) -> dict:
+    with locked(root):
+        data = load(root)
+        today = date.today().isoformat()
+        for existing in data["items"]:
+            if existing["status"] == "active" and _similar(existing["text"], item["text"]):
+                existing["hits"] += 1
+                existing["when"] = today
+                existing["why"] = item.get("why") or existing["why"]
+                save(root, data)
+                return existing
+        new = {
+            "id": uuid.uuid4().hex[:8],
+            "why": "",
+            "who": "user",
+            "when": today,
+            "session": "",
+            "kind": "decision",
+            "status": "active",
+            "scope": {"paths": [], "commands": [], "task": []},
+            "until": None,
+            "anchors": [],
+            "enforce": None,
+            "target": "store_only",
+            "file": None,
+            "line": None,
+            "source": "claude",
+            "hits": 0,
+            "violations": 0,
+            "superseded_by": None,
+            **item,
+        }
+        new["text"] = new["text"][:160]
+        data["items"].append(new)
+        save(root, data)
+        return new
+
+
+def update(root: Path, item_id: str, **fields) -> Optional[dict]:
+    with locked(root):
+        data = load(root)
+        for item in data["items"]:
+            if item["id"] == item_id:
+                item.update(fields)
+                save(root, data)
+                return item
+    return None
+
+
+def list(root: Path, status: Optional[str] = "active") -> List[dict]:  # noqa: A001
+    return [item for item in load(root)["items"] if status is None or item["status"] == status]
+
+
+def _state_path(root: Path, session_id: str) -> Path:
+    return nsit_dir(root) / "state" / (re.sub(r"[^A-Za-z0-9_-]", "", session_id) + ".json")
+
+
+@contextlib.contextmanager
+def session_state(root: Path, session_id: str) -> Iterator[dict]:
+    with locked(root):
+        path = _state_path(root, session_id)
+        state = _read_json(path, {})
+        before = json.dumps(state, sort_keys=True)
+        yield state
+        if json.dumps(state, sort_keys=True) != before:
+            _write_json(path, redact.scrub_obj(state, str(root)))
+
+
+def delete_state(root: Path, session_id: str) -> None:
+    _state_path(root, session_id).unlink(missing_ok=True)
+
+
+def prune_states(root: Path, max_age_s: int = 86400) -> None:
+    state_dir = root / ".claude" / "nsit" / "state"
+    for path in state_dir.glob("*.json") if state_dir.is_dir() else ():
+        if time.time() - path.stat().st_mtime > max_age_s:
+            path.unlink(missing_ok=True)

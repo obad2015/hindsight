@@ -1,0 +1,82 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
+SOLUTION = LIB.parent
+sys.path.insert(0, str(LIB))
+from nsit import store  # noqa: E402
+
+
+def _run(args, cwd, stdin="", env=None):
+    full_env = {**os.environ, "PYTHONPATH": str(LIB), **(env or {})}
+    return subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True, env=full_env, timeout=30)
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_dedupe_bumps_hits_and_refreshes_why(self):
+        first = store.add(self.root, {"text": "use pnpm, never npm", "why": "old"})
+        again = store.add(self.root, {"text": "never npm, use pnpm", "why": "workspaces break"})
+        other = store.add(self.root, {"text": "money in billing is integer cents"})
+        self.assertEqual(again["id"], first["id"])
+        self.assertEqual([(i["hits"], i["why"]) for i in store.list(self.root)], [(1, "workspaces break"), (0, "")])
+        self.assertNotEqual(other["id"], first["id"])
+        self.assertEqual((self.root / ".claude/nsit/.gitignore").read_text(), "*\n")
+
+    def test_secret_never_reaches_disk(self):
+        token = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
+        store.add(self.root, {"text": "deploy token " + token})
+        with store.session_state(self.root, "s1") as state:
+            state["seen"] = "token is " + token
+        files = list((self.root / ".claude/nsit").rglob("*.json"))
+        self.assertEqual(len(files), 2)
+        self.assertFalse(any(token in f.read_text() for f in files))
+
+    def test_concurrent_writers_lose_nothing(self):
+        code = "import sys; from pathlib import Path; from nsit import store; " \
+               "store.add(Path(sys.argv[1]), {'text': f'use tool{sys.argv[2]} for task{sys.argv[2]} in module{sys.argv[2]}'})"
+        procs = [
+            subprocess.Popen([sys.executable, "-c", code, str(self.root), str(n)], env={**os.environ, "PYTHONPATH": str(LIB)})
+            for n in range(8)
+        ]
+        self.assertEqual([p.wait(timeout=30) for p in procs], [0] * 8)
+        self.assertEqual(len(store.list(self.root)), 8)
+
+    def test_every_hook_exits_zero_and_child_is_silent(self):
+        event = json.dumps({"cwd": str(self.root), "session_id": "abc", "prompt": "hi"})
+        for name in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd", "Bogus"):
+            with self.subTest(name):
+                result = _run([str(SOLUTION / "scripts/hook"), name], self.root, event)
+                self.assertEqual((result.returncode, result.stdout), (0, ""))
+        child = _run([str(SOLUTION / "scripts/hook"), "SessionStart"], self.root, "not json", {"NSIT_CHILD": "1"})
+        self.assertEqual((child.returncode, child.stdout), (0, ""))
+
+    def test_remember_renders_durable_line_and_replaces(self):
+        (self.root / "CLAUDE.md").write_text("# Project\n- Use npm for scripts\n")
+        nsit = [sys.executable, str(SOLUTION / "bin/nsit")]
+        _run(nsit + ["remember", "--text", "Use pnpm", "--why", "workspaces", "--who", "ana",
+                     "--replace", "Use npm for scripts"], self.root)
+        _run(nsit + ["remember", "--text", "Money is integer cents", "--scope-paths", "src/billing/**"], self.root)
+        _run(nsit + ["remember", "--text", "Leave checkout alone", "--until-type", "branch_merged",
+                     "--until-arg", "feat/redesign"], self.root)
+        claude_md = (self.root / "CLAUDE.md").read_text()
+        self.assertRegex(claude_md, r"^# Project\n- Use pnpm: workspaces \(ana, \d{4}-\d\d-\d\d\)\n$")
+        rule = (self.root / ".claude/rules/nsit-money-is-integer-cents.md").read_text()
+        self.assertIn('paths:\n  - "src/billing/**"\n', rule)
+        items = {i["text"]: i for i in store.list(self.root)}
+        self.assertEqual(items["Leave checkout alone"]["target"], "store_only")
+        self.assertEqual(_run(nsit + ["forget", items["Use pnpm"]["id"]], self.root).returncode, 0)
+        self.assertEqual((self.root / "CLAUDE.md").read_text(), "# Project\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
