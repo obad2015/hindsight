@@ -10,7 +10,7 @@ from unittest import mock
 
 LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
 sys.path.insert(0, str(LIB))
-from nsit import cli, doctor, enforce, expiry, hookmain, store  # noqa: E402
+from nsit import cli, doctor, expiry, hookmain, scope, store  # noqa: E402
 
 OLD = "2020-01-01"
 
@@ -35,7 +35,7 @@ class Judge2Test(unittest.TestCase):
     def test_brace_globs_and_broad_block(self):
         for glob, rel, hit in [("**/*.{js,ts,tsx}", "apps/web/src/App.tsx", True), ("**/*.{js,ts}", "a/App.tsx", False),
                                ("apps/{web,api}/**", "apps/api/x.js", True)]:
-            self.assertEqual(enforce._glob_match(glob, rel), hit, glob)
+            self.assertEqual(scope.glob_match(glob, rel), hit, glob)
         for glob, level, code in [("**/*.{js,ts,tsx}", "block", 1), ("*.ts", "block", 1), ("**/*.ts", "remind", 0),
                                   ("apps/web/**/*.tsx", "block", 0), ("*.lock", "block", 0)]:
             with self.subTest(glob=glob, level=level):
@@ -104,6 +104,13 @@ class Judge2Test(unittest.TestCase):
         self.assertIn("apps/web/src/**", reason[0])
         self.assertIn("apps/web/**", reason[1])
         self.assertTrue(reason[2].startswith("+1 more (nsit why "))
+
+    def test_path_rule_deny_lists_two(self):
+        for glob in ("apps/**", "apps/web/**", "apps/web/src/**"):
+            store.add(self.root, {"text": f"Hold {glob}", "scope": {"paths": [glob], "commands": [], "task": []}})
+        event = {"tool_name": "Write", "tool_input": {"file_path": str(self.root / "apps/web/src/a.ts")}}
+        reason = json.loads(self.hook("PreToolUse", event))["hookSpecificOutput"]["permissionDecisionReason"].splitlines()
+        self.assertEqual(reason[2:], ["+1 more (nsit why apps/web/src/a.ts)"])
 
 
 if __name__ == "__main__":

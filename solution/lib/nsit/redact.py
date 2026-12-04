@@ -15,6 +15,12 @@ PLAIN_VALUE = re.compile(r"[A-Za-z_-]+|\d+")
 KEY_NAMES = r"(?:api|access|deploy|secret|private|signing|encryption|master)[_ -]?key"
 KV_NAMES = r"(?:password|passwd|pwd|secret|token|" + KEY_NAMES + r"|auth|authorization|credentials?)"
 PROSE_NAMES = r"(?:password|passwd|pwd|token|secret|" + KEY_NAMES + r"|key|credentials?|auth)"
+LETTER_NAMES = r"(?:password|passphrase|pass|pin|access code|invite (?:key|code)|key|secret)"
+COMMON_WORDS = {
+    "required", "deprecated", "optional", "mandatory", "generated", "available", "provided", "included", "rotating",
+    "configured", "encrypted", "hardcoded", "somewhere", "elsewhere", "different", "unchanged", "separate", "temporary",
+    "documented", "something", "personal", "important", "supposed", "expiring", "disabled", "readonly",
+}
 QUOTED = r"\"[^\"\n]*\"|'[^'\n]*'"
 PLACEHOLDER = re.compile(r"(?i)<[^<>]*>?|\$\{?\w+\}?|\.{3,}|\*{3,}|x{3,}|changeme|your[-_][\w-]+")
 ENV_SKIP_DIRS = {"node_modules", ".git"}
@@ -43,6 +49,10 @@ def _prose(match: "re.Match[str]") -> str:
         return _redact_value(prefix, value)
     core = value.rstrip(".!?:)")
     return prefix + R + value[len(core) :] if _secretish(core) and not core.startswith("[REDACTED") else match.group(0)
+
+
+def _letters(match: "re.Match[str]") -> str:
+    return match.group(0) if match.group(2).lower() in COMMON_WORDS else _redact_value(match.group(1), match.group(2))
 
 
 def _always(match: "re.Match[str]") -> str:
@@ -76,6 +86,7 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
             r"(?i)(\b" + PROSE_NAMES + r"\b\W{0,3}(?:\w+\W+){0,4}?(?:is|=|:)\s+)(" + QUOTED + r"|[^\s\"'`,;]{6,})",
             _prose,
         ),
+        (r"(?i)(\b" + LETTER_NAMES + r"(?:\s+is|\s*[:=])\s*)([A-Za-z]{8,})(?![\w-])", _letters),
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
     )
 )

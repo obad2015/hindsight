@@ -23,10 +23,21 @@ HOLD = re.compile(
     r"(?i)\b(?:(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)|leave\b[^.]*\balone|"
     r"hold off|hands off|(?:ping|ask)\b[^.]*\bbefore touching)\b"
 )
+BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
+DENY_SHOWN = 2
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
 
 
+def expand(pattern: str) -> List[str]:
+    found = BRACE.search(pattern)
+    if not found:
+        return [pattern]
+    return [glob for alt in found.group(1).split(",") for glob in expand(pattern[: found.start()] + alt + pattern[found.end():])]
+
+
 def glob_match(pattern: str, rel: str) -> bool:
+    if BRACE.search(pattern):
+        return any(glob_match(glob, rel) for glob in expand(pattern))
     pattern = pattern.strip().removeprefix("./")
     if pattern.endswith("/"):
         pattern += "**"
@@ -231,7 +242,9 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         return None
     _stamp(ctx.root, hits)
     if lands_late and not reading:
-        return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(deny_reason(i) for i in hits)}
+        shown = [deny_reason(i) for i in hits[:DENY_SHOWN]]
+        shown += [f"+{len(hits) - DENY_SHOWN} more (nsit why {paths[0] if paths else '<path>'})"] * (len(hits) > DENY_SHOWN)
+        return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(shown)}
     return {"additionalContext": "never-say-it-twice, applies here:\n" + "\n".join(f"- {describe(i)}" for i in hits)}
 
 

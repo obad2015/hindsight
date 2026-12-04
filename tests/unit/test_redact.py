@@ -10,6 +10,7 @@ from nsit import redact  # noqa: E402
 
 ALNUM = "abcdefghij" + "KLMNOPQRST" + "0123456789"
 RANDOM = "q8Vt2LmZ" + "pR4wXy7N" + "kB3sHd6J" + "fG1cTe5U"
+LETTERS = "".join(chr(97 + i * 7 % 26) for i in range(28))
 HEX = "9f86d081" + "884c7d659a2feaa0c55ad015"
 AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"
 
@@ -37,6 +38,8 @@ SECRETS = [
     ("lowercase_hex", "Use this key for the staging deploy: stg_" + HEX + "abcdef12", HEX),
     ("bare_key_noun", "the key is " + "pumpkin42", "pumpkin42"),
     ("curl_user", "curl -u admin:" + "pumpkin42" + " https://x", "pumpkin42"),
+    ("letters_password", "the QA box password is " + LETTERS + ", ask Dana", LETTERS),
+    ("letters_passphrase", "passphrase: " + "correcthorse" + "batterystaple", "correcthorsebatterystaple"),
     ("auth_header", 'curl -H "Authorization: token ' + "pumpkin42" + '" x', "pumpkin42"),
 ]
 
@@ -52,6 +55,8 @@ READABLE = [
     "API_KEY=$STAGING_KEY and token: ${TOKEN}",
     "password=changeme, secret=***, api_key=xxxx, password: ...",
     "--token your-token-here",
+    "the password is required",
+    "the access code is mangoes",
 ]
 
 

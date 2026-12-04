@@ -32,7 +32,7 @@ class ExtensionsTest(unittest.TestCase):
         cases = [
             ("duplicate across files", "- run the linter before committing\n", None, 0, ["duplicate"]),
             ("contradiction", "- Always use npm for installs\n- Never use npm for installs\n", None, 0, ["contradiction"]),
-            ("unused after 5 sessions", "", {"text": "keep the api flat"}, 5, ["retire"]),
+            ("unused after 5 sessions", "", {"text": "keep the api flat", "when": "2020-01-01"}, 5, ["retire"]),
             ("unused after 4 sessions", "", {"text": "keep the api flat"}, 4, []),
             ("violated is used", "", {"text": "keep the api flat", "violations": 1}, 5, []),
             ("injected is used", "", {"text": "keep the api flat", "last_used": "2026-12-01T00:00:00+00:00"}, 5, []),

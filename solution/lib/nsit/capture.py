@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import List, Optional
 
-from nsit import cli, redact, scope
+from nsit import cli, redact, scope, store
 
 REMEMBER = (
     'nsit remember --text "<rule>" --why "<their reason>" [--scope-paths "<glob>"] '
@@ -20,7 +20,7 @@ STANDING = f"""never-say-it-twice keeps this project's decisions as memory throu
 - A rule for one folder or file type takes --scope-paths and lands in .claude/rules/, not root CLAUDE.md. A temporary rule takes --until-type.
 - When a CLAUDE.md line already says something this contradicts or updates, that exact line goes to --replace, so no contradiction is appended.
 - Secret values never go into memory: only the variable name or where it lives.
-- `nsit list` shows kept items; `nsit expire <id>` ends one whose condition is met.
+- `nsit list` shows kept items; `nsit why <path>` answers "why can't I" or which rules apply to a path; `nsit expire <id>` ends one whose condition is met.
 - {ALONE}"""
 MAX_BRIEF_ITEMS = 8
 SECRET_REASON = "this would store a secret in project memory; record only the variable name/location"
@@ -191,7 +191,9 @@ def _post_tool_use(event: dict, ctx) -> Optional[dict]:
         args = cli._parser().parse_args(argv[1:])
     except SystemExit:
         return None
-    return {"systemMessage": f"never-say-it-twice kept: {args.text} -> {kept.group(2)}"}
+    text = store.clip(args.text)
+    cut = f" (cut at {store.TEXT_MAX} chars)" if text != args.text else ""
+    return {"systemMessage": f"never-say-it-twice kept: {text}{cut} -> {kept.group(2)}"}
 
 
 HANDLERS = {

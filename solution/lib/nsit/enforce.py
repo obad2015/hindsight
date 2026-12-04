@@ -7,7 +7,7 @@ import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 from nsit import redact, render, scope, store
 
@@ -22,24 +22,11 @@ USER_DONE = "user_said_done"
 TOUCHED = "rules_touched"
 PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
 LITERAL_ARGS = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"(?:[^"$`\\]|\\[$`"\\])*")*""")
-BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
 EVERY_FILE = re.compile(r"\*\*|\*(?:\.(?:[jt]sx?|mjs|cjs|py|go|rs|rb|java|kt|swift|c|cc|cpp|h|cs|php|vue|svelte|s?css|html))?")
-DENY_SHOWN = 2
-
-
-def _expand(pattern: str) -> List[str]:
-    found = BRACE.search(pattern)
-    if not found:
-        return [pattern]
-    return [glob for alt in found.group(1).split(",") for glob in _expand(pattern[: found.start()] + alt + pattern[found.end():])]
-
-
-def _glob_match(pattern: str, rel: str) -> bool:
-    return any(scope.glob_match(glob, rel) for glob in _expand(pattern))
 
 
 def _every_file(pattern: str) -> Optional[str]:
-    for glob in _expand(pattern):
+    for glob in scope.expand(pattern):
         if EVERY_FILE.fullmatch(re.sub(r"^(?:\./)?(?:\*\*/)+", "", glob.strip())):
             return glob
     return None
@@ -62,7 +49,7 @@ def _hits(matcher: dict, root: Path, event: dict) -> bool:
     paths = [scope.file_path(tool_input)] if tool in scope.FILE_TOOLS else scope.write_targets(command) if tool == "Bash" else []
     for path in filter(None, paths):
         rel = scope.rel_path(root, event.get("cwd"), path)
-        if rel is not None and _glob_match(matcher["match"], rel + "/" * (root / rel).is_dir()):
+        if rel is not None and scope.glob_match(matcher["match"], rel + "/" * (root / rel).is_dir()):
             return True
     return False
 
@@ -162,9 +149,9 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         store.update(ctx.root, item["id"], last_attempt=now)
     if reasons:
         lift = {"systemMessage": "\n".join(lifts)} if lifts else {}
-        shown = [reason for _, reason in sorted(reasons, key=lambda pair: -pair[0])[:DENY_SHOWN]]
+        shown = [reason for _, reason in sorted(reasons, key=lambda pair: -pair[0])[:scope.DENY_SHOWN]]
         target = scope.file_path(event.get("tool_input") or {}) or "<path>"
-        shown += [f"+{len(reasons) - DENY_SHOWN} more (nsit why {target})"] * (len(reasons) > DENY_SHOWN)
+        shown += [f"+{len(reasons) - scope.DENY_SHOWN} more (nsit why {target})"] * (len(reasons) > scope.DENY_SHOWN)
         return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(shown), **lift}
     for item in broken:
         breaks = item.get("violations", 0) + 1
@@ -205,7 +192,7 @@ def _named(item: dict, prompt: str) -> bool:
             hit = any(scope.regex_hit(matcher["match"], command) for command in commands)
         else:
             hit = matcher["match"] in prompt if "/" not in matcher["match"] else any(
-                _glob_match(matcher["match"], path + end) for path in paths if path for end in ("", "/"))
+                scope.glob_match(matcher["match"], path + end) for path in paths if path for end in ("", "/"))
         if hit:
             return True
     return False

@@ -5,7 +5,7 @@ import os
 import sys
 from typing import List
 
-from nsit import checks, doctor, enforce, failures, redact, render, scope, store
+from nsit import checks, doctor, enforce, expiry, failures, redact, render, scope, store
 
 UNTIL_TYPES = ("date", "branch_merged", "path_exists", "path_absent", "text_absent", "manual")
 
@@ -60,6 +60,9 @@ def _remember(root, args) -> int:
     fields = redact.scrub_obj(raw, root_str)
     if fields != raw:
         print("nsit: secret value removed; stored without it")
+    warning = expiry.date_warning(args.until_arg) if args.until_type == "date" else None
+    if warning:
+        print(f"nsit: {warning}")
     if any(len(fields[key]) > store.TEXT_MAX for key in ("text", "why")):
         print(f"nsit: over {store.TEXT_MAX} chars, cut at a word; rerun with a shorter --text/--why and --replace the cut line")
     try:

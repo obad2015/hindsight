@@ -113,6 +113,9 @@ class CaptureTest(unittest.TestCase):
             ("remember shows kept", "PostToolUse",
              {**_bash('nsit remember --text "use pnpm"'), "tool_response": {"stdout": "remembered ab12 in CLAUDE.md: - use pnpm"}},
              "kept: use pnpm -> CLAUDE.md"),
+            ("remember shows cut text", "PostToolUse",
+             {**_bash(f"nsit remember --text '{'word ' * 60}tail'"), "tool_response": {"stdout": "remembered ab12 in CLAUDE.md: - x"}},
+             "word... (cut at 240 chars) -> CLAUDE.md"),
         ]
         for label, name, event, expected in cases:
             with self.subTest(label):
