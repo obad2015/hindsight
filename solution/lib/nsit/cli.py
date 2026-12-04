@@ -5,7 +5,7 @@ import os
 import sys
 from typing import List
 
-from nsit import enforce, failures, redact, render, scope, store
+from nsit import checks, doctor, enforce, failures, redact, render, scope, store
 
 UNTIL_TYPES = ("date", "branch_merged", "path_exists", "path_absent", "text_absent", "manual")
 
@@ -40,6 +40,10 @@ def _parser() -> argparse.ArgumentParser:
     learn.add_argument("--good", required=True)
     learn.add_argument("--why", default="")
     learn.add_argument("--replace")
+    sub.add_parser("doctor")
+    check = sub.add_parser("check")
+    check.add_argument("--install-hook", action="store_true")
+    check.add_argument("--message-file")
     return parser
 
 
@@ -49,12 +53,15 @@ def _remember(root, args) -> int:
         "text": args.text,
         "why": args.why,
         "who": args.who or store.who(root),
-        "scope": {"paths": args.scope_paths, "commands": [], "task": args.scope_task},
+        "scope": {"paths": [glob for arg in args.scope_paths for glob in arg.split(",") if glob], "commands": [],
+                  "task": args.scope_task},
         "until": {"type": args.until_type, "arg": args.until_arg, "note": ""} if args.until_type else None,
     }
     fields = redact.scrub_obj(raw, root_str)
     if fields != raw:
         print("nsit: secret value removed; stored without it")
+    if any(len(fields[key]) > store.TEXT_MAX for key in ("text", "why")):
+        print(f"nsit: over {store.TEXT_MAX} chars, cut at a word; rerun with a shorter --text/--why and --replace the cut line")
     try:
         found = render.find(root, redact.scrub(args.replace, root_str)) if args.replace else None
     except LookupError as error:
@@ -125,5 +132,9 @@ def main(argv: List[str]) -> int:
         return enforce.relax(root, args.id)
     if args.command == "learn":
         return failures.learn(root, args)
+    if args.command == "doctor":
+        return doctor.run(root)
+    if args.command == "check":
+        return checks.install_hook(root) if args.install_hook else checks.run(root, args.message_file)
     print(f"nsit {args.command}: not implemented yet", file=sys.stderr)
     return 2
