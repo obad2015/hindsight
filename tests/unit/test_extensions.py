@@ -86,7 +86,7 @@ class ExtensionsTest(unittest.TestCase):
             installed = hook.read_text()
             hook.write_text("mine\n")
             checks.install_hook(self.root)
-        self.assertIn("check --message-file", installed)
+        self.assertIn("command -v nsit >/dev/null 2>&1 || exit 0\nexec nsit check --message-file", installed)
         self.assertEqual(hook.read_text(), "mine\n")
 
 

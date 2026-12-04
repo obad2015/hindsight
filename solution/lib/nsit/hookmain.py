@@ -97,16 +97,25 @@ def emit(out: dict, root: Optional[Path]) -> None:
         sys.stdout.write(json.dumps(_safe(out, root)) + "\n")
 
 
+def _handle(event_name: str, event: dict, ctx: Ctx) -> List[dict]:
+    outputs = []
+    for handler in handlers_for(event_name):
+        try:
+            outputs.append(handler(event, ctx) or {})
+        except Exception:
+            store.log(ctx.root, f"{event_name} {getattr(handler, '__module__', '')}: {traceback.format_exc()}")
+    return outputs
+
+
 def run(event_name: str, event: dict, root: Path) -> None:
     session_id = event.get("session_id") or "nosession"
-    outputs = []
-    with store.session_state(root, session_id) as state:
-        ctx = Ctx(root, session_id, state)
-        for handler in handlers_for(event_name):
-            try:
-                outputs.append(handler(event, ctx) or {})
-            except Exception:
-                store.log(root, f"{event_name} {getattr(handler, '__module__', '')}: {traceback.format_exc()}")
+    try:
+        with store.session_state(root, session_id) as state:
+            outputs = _handle(event_name, event, Ctx(root, session_id, state))
+    except OSError:
+        outputs = _handle(event_name, event, Ctx(root, session_id, {}))
+        if event_name == "SessionStart":
+            outputs.append({"systemMessage": f"never-say-it-twice: cannot write {root}/.claude/nsit, nothing new is kept"})
     if os.environ.get("NSIT_DEBUG") == "1":
         store.log(root, f"{event_name} ok, {len(outputs)} handlers")
     emit(to_hook_json(event_name, merge(outputs)), root)

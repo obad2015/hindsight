@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -44,6 +45,19 @@ class HookMainTest(unittest.TestCase):
         specific = json.loads(buffer.getvalue())["hookSpecificOutput"]
         self.assertEqual(specific["permissionDecision"], "deny")
         self.assertNotIn(TOKEN, buffer.getvalue())
+
+    def test_read_only_project_still_briefs(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        claude = Path(tmp.name, ".claude")
+        claude.mkdir(mode=0o500)
+        self.addCleanup(claude.chmod, 0o700)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            hookmain.run("SessionStart", {"session_id": "s1"}, Path(tmp.name))
+        out = json.loads(buffer.getvalue())
+        self.assertIn("cannot write", out["systemMessage"])
+        self.assertIn("nsit remember", out["hookSpecificOutput"]["additionalContext"])
 
 
 if __name__ == "__main__":

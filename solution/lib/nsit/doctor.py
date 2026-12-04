@@ -57,7 +57,7 @@ def _item_proposals(root: Path, active: List[dict]) -> List[Proposal]:
     found = []
     for item in active:
         path = root / item["file"] if item.get("file") and item.get("line") else None
-        if path is not None and item["line"] not in (path.read_text().splitlines() if path.is_file() else []):
+        if path is not None and item["line"] not in render.read_lines(path):
             found.append(Proposal("orphan", f"rule {item['id']} is still active but its line is gone from {item['file']}: "
                                   f"{item['text']}", f"nsit forget {item['id']}"))
     for index, first in enumerate(active):
@@ -73,7 +73,7 @@ def _item_proposals(root: Path, active: List[dict]) -> List[Proposal]:
 def _bullets(root: Path) -> List[Line]:
     found = []
     for path in [root / "CLAUDE.md", *sorted((root / ".claude" / "rules").glob("*.md"))]:
-        lines = path.read_text().splitlines() if path.is_file() else []
+        lines = render.read_lines(path)
         start = lines.index("---", 1) + 1 if lines[:1] == ["---"] and "---" in lines[1:] else 0
         rel = str(path.relative_to(root))
         for number, line in enumerate(lines[start:], start + 1):
@@ -122,7 +122,7 @@ def proposals(root: Path, usage: dict) -> List[Proposal]:
             found.append(Proposal("retire", f"no use in {idle} sessions: {item['text']}", f"nsit forget {item['id']}"))
     for item in everything:
         path = root / item["file"] if item["status"] != "active" and item.get("file") else None
-        lines = path.read_text().splitlines() if path is not None and path.is_file() else []
+        lines = render.read_lines(path) if path is not None else []
         if item.get("line") in lines:
             found.append(Proposal(
                 "leftover", f"{item['status']} rule still in {item['file']}: {item['text']}",
@@ -130,8 +130,7 @@ def proposals(root: Path, usage: dict) -> List[Proposal]:
             ))
     found += _item_proposals(root, active)
     found += _line_proposals(root, active)
-    claude_md = root / "CLAUDE.md"
-    size = len(claude_md.read_text().splitlines()) if claude_md.is_file() else 0
+    size = len(render.read_lines(root / "CLAUDE.md"))
     if size > MAX_LINES:
         found.append(Proposal(
             "size", f"CLAUDE.md has {size} lines, over {MAX_LINES}",

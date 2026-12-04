@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -5,11 +7,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
 SOLUTION = LIB.parent
 sys.path.insert(0, str(LIB))
-from nsit import store  # noqa: E402
+from nsit import cli, doctor, render, store  # noqa: E402
 
 PYBIN = tempfile.TemporaryDirectory()
 os.symlink(sys.executable, Path(PYBIN.name) / "python3")
@@ -87,7 +90,7 @@ class StoreTest(unittest.TestCase):
                      "--until-arg", "feat/redesign"], self.root)
         claude_md = (self.root / "CLAUDE.md").read_text()
         self.assertRegex(claude_md, r"^# Project\n- Use pnpm: workspaces \(ana, \d{4}-\d\d-\d\d\)\n$")
-        rule = (self.root / ".claude/rules/nsit-money-is-integer-cents.md").read_text()
+        [rule] = [path.read_text() for path in (self.root / ".claude/rules").glob("nsit-money-is-integer-cents-*.md")]
         self.assertIn('paths:\n  - "src/billing/**"\n  - "lib/money/**"\n', rule)
         items = {i["text"]: i for i in store.list(self.root)}
         self.assertEqual(items["Leave checkout alone"]["target"], "store_only")
@@ -97,7 +100,7 @@ class StoreTest(unittest.TestCase):
     def test_replace_own_line_rewrites_it(self):
         nsit = [sys.executable, str(SOLUTION / "bin/nsit"), "remember", "--text", "Money is cents", "--scope-paths", "web/**"]
         _run(nsit, self.root)
-        rule = self.root / ".claude/rules/nsit-money-is-cents.md"
+        [rule] = (self.root / ".claude/rules").glob("nsit-money-is-cents-*.md")
         out = _run(nsit + ["--why", "rounding", "--replace", rule.read_text().splitlines()[-1]], self.root)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertRegex(rule.read_text(), r"\n- Money is cents: rounding \([^)]*\)\n$")
@@ -124,6 +127,62 @@ class StoreTest(unittest.TestCase):
         claude_md = (self.root / "CLAUDE.md").read_text()
         self.assertEqual(claude_md, "# P\n<!-- nsit:start -->\n<!-- nsit:end -->\n")
         self.assertNotIn(TOKEN, (self.root / ".claude/nsit/memory.json").read_text())
+
+    def cli(self, *argv):
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.root)}), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return cli.main(list(argv))
+
+    def test_project_root(self):
+        rows = [
+            ("monorepo subfolder", ["repo/.git/", "repo/apps/web/CLAUDE.md", "repo/apps/web/src/"], "repo/apps/web/src", None,
+             "repo/apps/web"),
+            ("store beats nearer CLAUDE.md", ["repo/.claude/nsit/", "repo/pkg/CLAUDE.md"], "repo/pkg", None, "repo"),
+            ("project dir env wins", ["repo/.git/", "other/"], "repo", "other", "other"),
+        ]
+        for name, paths, cwd, env, expected in rows:
+            with self.subTest(name), mock.patch.dict(os.environ):
+                os.environ.pop("CLAUDE_PROJECT_DIR", None)
+                os.environ.update({"CLAUDE_PROJECT_DIR": str(self.root / name / env)} if env else {})
+                for rel in paths:
+                    path = self.root / name / rel
+                    path.mkdir(parents=True) if rel.endswith("/") else (path.parent.mkdir(parents=True, exist_ok=True), path.touch())
+                self.assertEqual(store.project_root(str(self.root / name / cwd)), self.root / name / expected)
+
+    def test_rule_file_per_item_follows_rescope(self):
+        self.cli("remember", "--text", "Use CSS modules", "--scope-paths", "web/**", "--scope-paths", "{app,lib}/**")
+        self.cli("remember", "--text", "Use CSS modules in pages", "--scope-paths", "pages/**")
+        first = store.list(self.root)[0]
+        self.assertEqual(first["scope"]["paths"], ["web/**", "{app,lib}/**"])
+        self.cli("remember", "--text", "Use CSS modules", "--scope-paths", "src/**", "--replace", first["line"])
+        headers = sorted(path.read_text().split("---")[1] for path in (self.root / ".claude/rules").glob("nsit-use-css-modules-*.md"))
+        self.assertEqual(headers, ['\npaths:\n  - "pages/**"\n', '\npaths:\n  - "src/**"\n'])
+        self.assertEqual(store.list(self.root, None)[0]["status"], "superseded")
+
+    def test_replace_supersedes_the_item_behind_the_line(self):
+        rows = [
+            ("enforce on a hand-written line", "- Never edit `gen/` by hand.\n", ["enforce", "--rule", "Never edit", "--tool", "Edit", "--glob", "gen/**"],
+             ["remember", "--text", "Edit gen/ freely", "--replace", "Never edit `gen/` by hand."]),
+            ("learn over a kept line", "", ["remember", "--text", "Never edit `gen/` by hand"],
+             ["learn", "--bad", "npm test", "--good", "make test", "--replace", "Never edit `gen/` by hand"]),
+        ]
+        for name, claude_md, first, second in rows:
+            with self.subTest(name):
+                self.setUp()
+                (self.root / "CLAUDE.md").write_text(claude_md)
+                self.assertEqual((self.cli(*first), self.cli(*second)), (0, 0))
+                old, new = store.list(self.root, None)
+                self.assertEqual((old["status"], old["superseded_by"]), ("superseded", new["id"]))
+
+    def test_non_utf8_crlf_kept_and_failed_render_rolls_back(self):
+        (self.root / "CLAUDE.md").write_bytes(b"# P\xe9\r\n- Use npm\r\n")
+        self.assertEqual(self.cli("remember", "--text", "Use pnpm", "--replace", "Use npm"), 0)
+        self.assertRegex((self.root / "CLAUDE.md").read_bytes(), rb"^# P\xe9\r\n- Use pnpm \([^)]*\)\r\n$")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(doctor.run(self.root), 0)
+        with mock.patch.object(render, "place", side_effect=OSError("read-only")):
+            self.assertEqual(self.cli("remember", "--text", "Money is cents"), 1)
+        self.assertEqual([i["text"] for i in store.list(self.root)], ["Use pnpm"])
 
 
 if __name__ == "__main__":

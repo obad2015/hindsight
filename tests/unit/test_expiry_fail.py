@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
 sys.path.insert(0, str(LIB))
 from nsit import failures, hookmain, store  # noqa: E402
 
+TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
 GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
 CLAUDE = ("# Shop\n- Run tests with `make test`.\n- API handlers live in `src/routes/`.\n- Use `npm run lint`.\n"
           "- Orders: `src/routes/orders.js`, imported as `src/routes/users`.\n- Talk client/server, e.g. `path/to/thing.ts`.\n"
@@ -147,6 +149,20 @@ class ExpiryFailTest(unittest.TestCase):
         self.assertIn('"permissionDecision": "deny"', denied)
         self.sh("printf 'test:\\n' > Makefile")
         self.assertNotIn("stale", self.hook("SessionStart", {}, "s3"))
+
+    def test_learn_replace_hint_names_only_the_failing_command(self):
+        (self.root / "CLAUDE.md").write_text("- Use npm for scripts.\n- Run tests with `npm test`.\n- Deploy: `node scripts/deploy.js`.\n")
+        for bad, line in [("npm test", "Run tests with `npm test`."), ("npm run build", None),
+                          ("node scripts/deploy.js --prod", "Deploy: `node scripts/deploy.js`.")]:
+            with self.subTest(bad):
+                hint = failures._learn_command(self.root, bad, "x")
+                self.assertIn(f"--replace {shlex.quote(line)}" if line else "[--replace '<exact", hint)
+
+    def test_stale_scan_keeps_no_secret(self):
+        (self.root / "CLAUDE.md").write_text(f"- Deploy: `npm run deploy -- --token {TOKEN}`.\n")
+        (self.root / "package.json").write_text('{"scripts": {"deploy": "x"}}')
+        self.hook("SessionStart", {})
+        self.assertFalse(any(TOKEN in path.read_text() for path in (self.root / ".claude/nsit").rglob("*") if path.is_file()))
 
 
 if __name__ == "__main__":

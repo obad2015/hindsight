@@ -33,20 +33,21 @@ def target_for(item: dict) -> str:
 
 
 def _rule_file(root: Path, item: dict) -> Path:
-    slug = "-".join(re.findall(r"[a-z0-9]+", item["text"].lower())[:5]) or item["id"]
-    return root / ".claude" / "rules" / f"nsit-{slug}.md"
+    slug = "-".join(re.findall(r"[a-z0-9]+", item["text"].lower())[:5])
+    return root / ".claude" / "rules" / f"nsit-{slug + '-' if slug else ''}{item['id']}.md"
 
 
-def _read_lines(path: Path) -> List[str]:
-    return path.read_text().splitlines() if path.exists() else []
+def read_lines(path: Path) -> List[str]:
+    return path.read_text(errors="surrogateescape").splitlines() if path.is_file() else []
 
 
 def _write_lines(path: Path, lines: List[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+    newline = "\r\n" if path.is_file() and b"\r\n" in path.read_bytes() else "\n"
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-nsit-")
-    with os.fdopen(fd, "w") as handle:
-        handle.write("\n".join(lines) + "\n")
+    with os.fdopen(fd, "w", errors="surrogateescape", newline="") as handle:
+        handle.write(newline.join(lines) + newline)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
 
@@ -69,7 +70,7 @@ def _matches(line: str, wanted: str) -> bool:
 def find(root: Path, text: str) -> Found:
     wanted = BULLET.sub("", text).strip().rstrip(".")
     for path in [root / "CLAUDE.md", *sorted((root / ".claude" / "rules").glob("*.md"))]:
-        for index, line in enumerate(_read_lines(path)):
+        for index, line in enumerate(read_lines(path)):
             if wanted and _matches(line, wanted):
                 return Found(path, index, line)
     raise LookupError(f"line not found in CLAUDE.md or .claude/rules: {wanted}")
@@ -89,21 +90,20 @@ def place(root: Path, item: dict, replace: Optional[Found] = None) -> Path:
         raise ValueError("line still holds a secret, not written")
     claude_md = root / "CLAUDE.md"
     target = claude_md if target_for(item) == "claude_md" else _rule_file(root, item)
-    lines = _read_lines(replace.path) if replace is not None else []
+    lines = read_lines(replace.path) if replace is not None else []
     if replace is not None and lines[replace.index : replace.index + 1] == [replace.line]:
-        if replace.path == target:
+        if replace.path == target == claude_md:
             lines[replace.index] = line
             _write_lines(target, lines)
             return target
         del lines[replace.index]
         _rewrite(replace.path, lines)
-    lines = _read_lines(target)
+    if target != claude_md:
+        _write_lines(target, ["---", "paths:", *[f'  - "{glob}"' for glob in item["scope"]["paths"]], "---", "", line])
+        return target
+    lines = read_lines(target)
     if line not in lines:
-        if target == claude_md:
-            _add_to_claude_md(lines, line)
-        else:
-            lines = lines or ["---", "paths:", *[f'  - "{glob}"' for glob in item["scope"]["paths"]], "---", ""]
-            lines.append(line)
+        _add_to_claude_md(lines, line)
         _write_lines(target, lines)
     return target
 
@@ -113,4 +113,4 @@ def remove(root: Path, item: dict) -> None:
         return
     path = root / item["file"]
     if path.exists():
-        _rewrite(path, [line for line in _read_lines(path) if line != item["line"]])
+        _rewrite(path, [line for line in read_lines(path) if line != item["line"]])

@@ -69,7 +69,7 @@ def _parse(argv: list):
 
 
 def _lifts(args, item: dict) -> bool:
-    if args.command == "expire":
+    if args.command in ("expire", "forget", "relax"):
         return args.id == item["id"]
     targets = {args.item, args.glob, args.regex, args.match} - {None}
     named = bool(targets & {item["id"], *(m["match"] for m in scope.guards(item))})
@@ -81,9 +81,7 @@ def _lift_attempt(command: str, items: list) -> bool:
     for words in scope.command_words(command):
         start = next((i + 1 for i, word in enumerate(words) if word == "nsit" or word.endswith("/nsit")), len(words))
         verb = words[start] if start < len(words) else ""
-        if verb in ("relax", "forget"):
-            return True
-        args = _parse(words[start:]) if verb in ("expire", "enforce") else None
+        args = _parse(words[start:]) if verb in ("expire", "enforce", "forget", "relax") else None
         if args and any(_lifts(args, item) for item in blocked):
             return True
     return False
@@ -110,6 +108,8 @@ def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
         return None
     if argv[1:2] == ["enforce"] and not lift:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: adding a guard"}
+    if argv[1:2] == ["expire"] and argv[2:] in [[made] for made in ctx.state.get(capture.CREATED, [])]:
+        return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: undoing its own new rule"}
     said = set(re.findall(r"[a-z0-9]+", str(ctx.state.get(USER_DONE) or "").lower()))
     temporary = [[i["id"]] for i in active if i.get("until") and not _blocking(i) and _done_names(i) & said]
     if argv[1:2] == ["expire"] and argv[2:] in temporary:
@@ -202,14 +202,10 @@ def _bare(line: str) -> str:
     return render.MANAGED_SUFFIX.sub("", render.BULLET.sub("", line.strip()).strip()).strip()
 
 
-def _claude_md_line(root: Path, rule: str) -> str:
-    rule = _bare(rule)
-    claude_md = root / "CLAUDE.md"
-    for line in claude_md.read_text().splitlines() if claude_md.exists() else ():
-        text = _bare(line)
-        if text and rule.lower() in text.lower():
-            return text
-    return rule
+def _claude_md_line(root: Path, rule: str) -> Optional[str]:
+    rule = _bare(rule).lower()
+    lines = render.read_lines(root / "CLAUDE.md")
+    return next((line for line in lines if _bare(line) and rule in _bare(line).lower()), None)
 
 
 def _existing(root: Path, text: str) -> Optional[dict]:
@@ -257,10 +253,12 @@ def cli_enforce(root: Path, args) -> int:
     matchers = [{"tool": "Edit", "match": glob, "level": args.level}] if file_tools else []
     matchers += [{"tool": "Bash", "match": regex, "level": args.level}] if regex and "Bash" in tools else []
     with store.locked(root):
-        text = _claude_md_line(root, args.rule) if not args.item else ""
+        line = _claude_md_line(root, args.rule) if not args.item else None
+        text = _bare(line or args.rule) if not args.item else ""
         args.item = args.item or (_existing(root, text) or {}).get("id")
         if not args.item:
-            rule = {"text": text, "who": store.who(root), "kind": "rule", "source": "claude_md"}
+            rule = {"text": text, "who": store.who(root), "kind": "rule", "source": "claude_md",
+                    **({"file": "CLAUDE.md", "line": line} if line else {})}
             added = store.add(root, rule)
             if added is None:
                 return _usage_error("not enforced, the rule text looks like a secret")

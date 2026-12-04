@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from nsit import scope, store
+from nsit import redact, scope, store
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".claude"}
 MAX_FILES, MAX_LINES, MAX_WALK = 30, 400, 5000
@@ -268,6 +268,8 @@ def scan(root: Path, related: Optional[List[str]] = None, moves: Optional[Dict[s
     out, missing = [], []
     for path in files if files is not None else instruction_files(root):
         for ref in refs(root, path):
+            if redact.contains_secret(ref.token, str(root)):
+                continue
             key = f"{ref.file}:{ref.token}"
             if ref.command:
                 problem = command_problem(ref, root)
@@ -302,7 +304,7 @@ def scan(root: Path, related: Optional[List[str]] = None, moves: Optional[Dict[s
         new = _moved_to(known[0], renames, tree, snapshot)
         out.append(f"{ref.file} line {ref.line} points at `{ref.token}` which no longer exists{_hint(new, ref, root) if new else ''}.")
     if data != saved:
-        (store.nsit_dir(root) / "stale.json").write_text(json.dumps(data))
+        store._write_json(store.nsit_dir(root) / "stale.json", redact.scrub_obj(data, str(root)))
     return out
 
 

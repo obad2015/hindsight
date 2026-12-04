@@ -210,10 +210,7 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
 def _touched_paths(event: dict, root: Path) -> List[str]:
     tool_input = event.get("tool_input") or {}
     if event.get("tool_name") == "Bash":
-        try:
-            words = _words(tool_input.get("command") or "")
-        except ValueError:
-            words = (tool_input.get("command") or "").split()
+        words = [word for part in command_words(tool_input.get("command") or "") if part[0] != "nsit" for word in part]
     else:
         words = [file_path(tool_input)] if file_path(tool_input) else []
     return [rel for rel in (rel_path(root, event.get("cwd"), word) for word in words) if rel]
@@ -267,15 +264,14 @@ def why(root: Path, path: str) -> int:
     out = []
     rules_dir = root / ".claude" / "rules"
     for rule_file in sorted(rules_dir.rglob("*.md")) if rules_dir.is_dir() else ():
-        text = rule_file.read_text()
+        text = "\n".join(render.read_lines(rule_file))
         globs = _rule_globs(text)
         if globs and not any(glob_match(glob, rel) for glob in globs):
             continue
         body = text.split("---", 2)[2] if globs else text
         out.append(f"{rule_file.relative_to(root)} ({'paths: ' + ', '.join(globs) if globs else 'always loaded'})")
         out += [f"  {line}" for line in body.splitlines() if line.strip()][:8]
-    claude_md = root / "CLAUDE.md"
-    lines = claude_md.read_text().splitlines() if claude_md.exists() else []
+    lines = render.read_lines(root / "CLAUDE.md")
     if render.START in lines and render.END in lines:
         out.append("CLAUDE.md (global, managed by nsit)")
         out += [f"  {line}" for line in lines[lines.index(render.START) + 1 : lines.index(render.END)]]

@@ -85,11 +85,10 @@ def _runner(part: str) -> bool:
 
 def _learn_command(root: Path, bad: str, good: str) -> str:
     command = f"nsit learn --bad {shlex.quote(bad)} --good {shlex.quote(good)} --why '<error cause>'"
-    head = next((word for word in bad.split() if "=" not in word), "")
-    claude_md = root / "CLAUDE.md"
-    lines = claude_md.read_text(errors="replace").splitlines() if claude_md.is_file() and head else []
-    found = next((line.strip().lstrip("-* ").strip() for line in lines
-                  if re.search(rf"(?<![\w`]){re.escape(head)}\b", line) and "not `" not in line), None)
+    core = " ".join(word for word in bad.split() if "=" not in word and not word.startswith("-"))
+    names = [re.escape(name) for name in (core, *(word for word in core.split() if "/" in word)) if name]
+    found = next((line.strip().lstrip("-* ").strip() for line in render.read_lines(root / "CLAUDE.md")
+                  if any(re.search(rf"(?<![\w/]){name}(?![\w/])", line) for name in names) and "not `" not in line), None)
     if found is None:
         return f"`{command} [--replace '<exact CLAUDE.md line it contradicts>']`"
     return f"`{command} --replace {shlex.quote(found)}` (drop --replace if that line did not lead to the failing command)"
@@ -168,15 +167,24 @@ def learn(root: Path, args) -> int:
         except LookupError as error:
             print(f"nsit: {error}", file=sys.stderr)
             return 1
+        known = {old["id"] for old in store.list(root, None)}
         item = store.add(root, {"text": f"Use `{good}`, not `{bad}`", "why": why, "who": store.who(root),
                                 "kind": "lesson", "enforce": [matcher]})
         if item is None:
             print("nsit: not learned, it looks like a secret", file=sys.stderr)
             return 1
         render.remove(root, item)
-        path = render.place(root, item, replace=found)
+        try:
+            path = render.place(root, item, replace=found)
+        except (OSError, ValueError) as error:
+            if item["id"] not in known:
+                store.discard(root, item["id"])
+            print(f"nsit: {error}", file=sys.stderr)
+            return 1
         line = render.line_for(item)
         store.update(root, item["id"], target="claude_md", file=path.relative_to(root).as_posix(), line=line, enforce=[matcher])
+        if found is not None:
+            store.supersede(root, found.path.relative_to(root).as_posix(), found.line, item["id"])
     print(f"learned {item['id']} in {path.relative_to(root).as_posix()}: {line}")
     print(f"reminding before Bash matching {matcher['match']}")
     return 0

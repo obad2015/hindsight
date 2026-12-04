@@ -25,13 +25,12 @@ _lock_depth = 0
 def project_root(cwd: str) -> Path:
     if os.environ.get("CLAUDE_PROJECT_DIR"):
         return Path(os.environ["CLAUDE_PROJECT_DIR"]).resolve()
-    try:
-        top = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=3
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        top = ""
-    return Path(top or cwd).resolve()
+    start = Path(cwd).resolve()
+    for markers in ((".claude/nsit",), ("CLAUDE.md", ".git")):
+        found = next((folder for folder in (start, *start.parents) if any((folder / m).exists() for m in markers)), None)
+        if found:
+            return found
+    return start
 
 
 def who(root: Path) -> str:
@@ -195,6 +194,19 @@ def update(root: Path, item_id: str, **fields) -> Optional[dict]:
                 save(root, data)
                 return item
     return None
+
+
+def discard(root: Path, item_id: str) -> None:
+    with locked(root):
+        data = load(root)
+        data["items"] = [item for item in data["items"] if item["id"] != item_id]
+        save(root, data)
+
+
+def supersede(root: Path, file: str, line: str, new_id: str) -> None:
+    for old in list(root):
+        if old["id"] != new_id and (old.get("file"), old.get("line")) == (file, line):
+            update(root, old["id"], status="superseded", superseded_by=new_id)
 
 
 def list(root: Path, status: Optional[str] = "active") -> List[dict]:  # noqa: A001

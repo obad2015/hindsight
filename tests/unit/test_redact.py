@@ -57,6 +57,8 @@ READABLE = [
     "--token your-token-here",
     "the password is required",
     "the access code is mangoes",
+    "the key is supplied via the DEPLOY_TOKEN env var",
+    "the password is rotated weekly",
 ]
 
 

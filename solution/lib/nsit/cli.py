@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from typing import List
 
 from nsit import checks, doctor, enforce, expiry, failures, redact, render, scope, store
 
-UNTIL_TYPES = ("date", "branch_merged", "path_exists", "path_absent", "text_absent", "manual")
+UNTIL_TYPES = ("date", "branch_merged", "path_exists", "path_absent", "manual")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -17,8 +18,8 @@ def _parser() -> argparse.ArgumentParser:
     remember.add_argument("--text", required=True)
     remember.add_argument("--why", default="")
     remember.add_argument("--who")
-    remember.add_argument("--scope-paths", nargs="+", default=[])
-    remember.add_argument("--scope-task", nargs="+", default=[])
+    remember.add_argument("--scope-paths", nargs="+", action="extend", default=[])
+    remember.add_argument("--scope-task", nargs="+", action="extend", default=[])
     remember.add_argument("--until-type", choices=UNTIL_TYPES)
     remember.add_argument("--until-arg", default="")
     remember.add_argument("--replace")
@@ -53,8 +54,8 @@ def _remember(root, args) -> int:
         "text": args.text,
         "why": args.why,
         "who": args.who or store.who(root),
-        "scope": {"paths": [glob for arg in args.scope_paths for glob in arg.split(",") if glob], "commands": [],
-                  "task": args.scope_task},
+        "scope": {"paths": [glob for arg in args.scope_paths for glob in re.split(r",(?![^{]*})", arg) if glob],
+                  "commands": [], "task": args.scope_task},
         "until": {"type": args.until_type, "arg": args.until_arg, "note": ""} if args.until_type else None,
     }
     fields = redact.scrub_obj(raw, root_str)
@@ -70,6 +71,7 @@ def _remember(root, args) -> int:
     except LookupError as error:
         print(f"nsit: {error}", file=sys.stderr)
         return 1
+    known = {old["id"] for old in store.list(root, None)}
     item = store.add(root, fields)
     if item is None:
         print("nsit: not remembered, it still looks like a secret", file=sys.stderr)
@@ -92,16 +94,15 @@ def _remember(root, args) -> int:
         found = None
     try:
         path = render.place(root, item, replace=found)
-    except ValueError as error:
+    except (OSError, ValueError) as error:
+        if item["id"] not in known:
+            store.discard(root, item["id"])
         print(f"nsit: {error}", file=sys.stderr)
         return 1
     rel = str(path.relative_to(root))
     store.update(root, item["id"], target=target, file=rel, line=render.line_for(item))
     if found is not None:
-        replaced_file = str(found.path.relative_to(root))
-        for old in store.list(root):
-            if old["id"] != item["id"] and (old.get("file"), old.get("line")) == (replaced_file, found.line):
-                store.update(root, old["id"], status="superseded", superseded_by=item["id"])
+        store.supersede(root, str(found.path.relative_to(root)), found.line, item["id"])
     print(f"remembered {item['id']} in {rel}: {render.line_for(item)}")
     return 0
 

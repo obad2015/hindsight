@@ -9,7 +9,6 @@ from nsit import scope, store
 
 ALLOW = "[nsit-allow]"
 HOOK_NAME = "commit-msg"
-NSIT_BIN = Path(__file__).resolve().parents[2] / "bin" / "nsit"
 
 
 class Command(NamedTuple):
@@ -90,10 +89,10 @@ def install_hook(root: Path) -> int:
         return 1
     path = root / hooks.strip() / HOOK_NAME
     if path.exists():
-        print(f"nsit check: {path} already exists, left alone; add this line to it: \"{NSIT_BIN}\" check --message-file \"$1\"")
+        print(f"nsit check: {path} already exists, left alone; add this line to it: nsit check --message-file \"$1\"")
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f'#!/bin/sh\nexec "{NSIT_BIN}" check --message-file "$1"\n')
+    path.write_text('#!/bin/sh\ncommand -v nsit >/dev/null 2>&1 || exit 0\nexec nsit check --message-file "$1"\n')
     path.chmod(0o755)
     print(f"nsit check: installed {path}; every commit runs nsit check, {ALLOW} in the message overrides a path guard")
     return 0

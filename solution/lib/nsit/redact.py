@@ -52,7 +52,10 @@ def _prose(match: "re.Match[str]") -> str:
 
 
 def _letters(match: "re.Match[str]") -> str:
-    return match.group(0) if match.group(2).lower() in COMMON_WORDS else _redact_value(match.group(1), match.group(2))
+    word = match.group(2).lower()
+    if word in COMMON_WORDS or word.endswith(("ed", "ing", "ly")):
+        return match.group(0)
+    return _redact_value(match.group(1), match.group(2))
 
 
 def _always(match: "re.Match[str]") -> str:
@@ -86,7 +89,10 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
             r"(?i)(\b" + PROSE_NAMES + r"\b\W{0,3}(?:\w+\W+){0,4}?(?:is|=|:)\s+)(" + QUOTED + r"|[^\s\"'`,;]{6,})",
             _prose,
         ),
-        (r"(?i)(\b" + LETTER_NAMES + r"(?:\s+is|\s*[:=])\s*)([A-Za-z]{8,})(?![\w-])", _letters),
+        (
+            r"(?i)(\b" + LETTER_NAMES + r"(?:\s+is|\s*[:=])\s*)([A-Za-z]{8,})(?![\w-])(?!\s+(?:via|by|from|in|through)\b)",
+            _letters,
+        ),
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
     )
 )

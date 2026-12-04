@@ -52,11 +52,13 @@ CASES = [
         ("s1", tool("Bash", command="ls web"), ""), ("s1", tool("Bash", command="psql -c 'select 1'"), "deny:integer cents"),
         ("s2", tool("Bash", command="cat src/billing/x.ts | head"), "ctx:integer cents"),
         ("s3", tool("Bash", command="git diff src/billing/x.ts"), "ctx:integer cents"),
-        ("s4", tool("Bash", command="echo 1 > src/billing/x.ts"), "deny:integer cents")]),
+        ("s4", tool("Bash", command="echo 1 > src/billing/x.ts"), "deny:integer cents"),
+        ("s5", tool("Bash", command="nsit remember --text 'x' --scope-paths 'src/billing/**'"), "allow:memory CLI")]),
     ("remind denies once, then reminds, then blocks", GEN, [
         ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Re-run"),
         ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "ctx:breaks a rule"),
         ("s1", tool("Edit", file_path="ROOT/src/api.ts"), ""),
+        ("s1", tool("Bash", command="nsit forget ITEM"), ""), ("s1", tool("Bash", command="nsit relax ITEM"), ""),
         ("s2", tool("MultiEdit", file_path="ROOT/src/gen/client.ts"), "deny:Re-run"),
         ("s2", tool("MultiEdit", file_path="ROOT/src/gen/client.ts"), "ctx:breaks a rule"),
         ("s3", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Blocked")]),
@@ -86,11 +88,16 @@ CASES = [
         ("s1", prompt("I've told you twice now, leave src/notify/a.py alone"), "ctx:now blocking"),
         ("s1", tool("Bash", command="echo x >> src/notify/a.py"), "deny:Blocked")]),
     ("only the user lifts a block", BLOCK, [
-        ("s1", tool("Bash", command="nsit relax abc"), "deny:only the user"),
+        ("s1", tool("Bash", command="nsit relax ITEM"), "deny:only the user"),
+        ("s1", tool("Bash", command="nsit forget ITEM"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item x --tool Edit --match 'src/gen/**'"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item ITEM --tool Edit --level remind --why 'unblocked by review'"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item ITEM --tool Edit --glob 'src/gen/**' --level block"), "allow:adding a guard"),
-        ("s1", prompt("ok, relax the gen rule"), ""), ("s1", tool("Bash", command="nsit relax abc"), "")]),
+        ("s1", prompt("ok, relax the gen rule"), ""), ("s1", tool("Bash", command="nsit relax ITEM"), "")]),
+    ("expire of a rule made this session", HOLD, [
+        ("s1", ("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "nsit remember --text x"},
+                                "tool_response": {"stdout": "remembered ITEM in .claude/nsit/memory.json (store only)"}}), ""),
+        ("s1", tool("Bash", command="nsit expire ITEM"), "allow:its own new rule"), ("s2", tool("Bash", command="nsit expire ITEM"), "")]),
     ("bash wrappers, nesting and file writes", GUARDS, [
         (f"s{n}", tool("Bash", command=command), "deny:No rm -rf") for n, command in enumerate([
             "ls\nrm -rf b", "echo `rm -rf b`", "bash -c 'rm -rf b'", "sudo env X=1 rm -rf b", 'echo "$(rm -rf b)"',
@@ -128,7 +135,7 @@ class ScopeEnforceTest(unittest.TestCase):
                     if expected:
                         self.assertTrue(got.startswith(expected.split(":")[0]) and expected.split(":", 1)[1] in got, (event, got))
                     else:
-                        self.assertFalse(got.startswith("allow") or item["text"] in got, (event, got))
+                        self.assertFalse(got.startswith(("allow", "deny")) or item["text"] in got, (event, got))
 
     def test_relax_resets_and_why_lists_provenance(self):
         item = store.add(self.root, BLOCK)
