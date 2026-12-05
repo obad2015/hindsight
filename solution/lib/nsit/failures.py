@@ -22,8 +22,8 @@ PROJECT_SCRIPT = re.compile(
     r"^(?:(?:npm|pnpm|yarn|bun)\s+run(?:-script)?\s+|node\s+(?:\./)?scripts/|\./scripts/|make\s+|python3?\s+-m\s+)"
     r"(?!\S*(?:test|spec|jest|pytest))\S"
 )
-PIPE = re.compile(r"(?<!\|)\|(?!\|)")
-ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|npm ERR!|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
+MAKE_ERROR = re.compile(r"\*\*\* \[(?:\S*:\d+: )?([^\]\s]+)\] Error \d")
+ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|.*\berror:|npm ERR!|.*\*\*\* \[.*\] Error \d|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 
 
 def _normalize(command: str, root: Path) -> str:
@@ -101,9 +101,9 @@ def _learn_command(root: Path, bad: str, good: str) -> str:
     return f"`{command} --replace {shlex.quote(found)}` (drop --replace if that line did not lead to the failing command)"
 
 
-def _record(ctx, command: str, error: str, script: bool = False) -> Optional[dict]:
+def _record(ctx, command: str, error: str, script: bool = False, named: bool = False) -> Optional[dict]:
     seen = ctx.state.setdefault("failures", [])
-    named = _learnable(error)
+    named = named or _learnable(error)
     script_error = script and bool(_first_error_line(error)) and not ASSERTION.search(error)
     if "--exit-code" in command.split() or not (named or script_error) or any(failure["cmd"] == command for failure in seen):
         return None
@@ -133,11 +133,14 @@ def _on_success(event: dict, ctx) -> Optional[dict]:
         if argv[1] == "learn":
             ctx.state["learned"] = True
         return None
-    parts = [part for part in _parts(command) if _runner(part)]
+    every = _parts(command)
+    parts = [part for part in every if _runner(part)]
     response = event.get("tool_response")
     output = f"{response.get('stdout') or ''}\n{response.get('stderr') or ''}" if isinstance(response, dict) else str(response or "")
-    if parts and PIPE.search(command) and ERROR_OUTPUT.search(output):
-        return _record(ctx, parts[-1], output)
+    if parts and len(every) > 1 and (CAUSE.search(output) or ERROR_OUTPUT.search(output)) and not ASSERTION.search(output):
+        target = MAKE_ERROR.search(output)
+        made = [part for part in parts if target and part.split()[0] == "make" and target.group(1) in part.split()]
+        return _record(ctx, [*made, *filter(PROJECT_SCRIPT.match, parts), *parts][0], output, named=True)
     if ctx.state.get("learned") or ctx.state.get("pair"):
         return None
     for failed in reversed([failure for failure in ctx.state.get("failures", []) if failure.get("named", True)]):

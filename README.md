@@ -83,7 +83,8 @@ One scrubber, `redact.scrub`, sits at every exit:
 | `expire` / `forget` otherwise, `relax`, `check` | normal permission prompt |
 | `expire`, `forget`, `relax` or a lower-level `enforce` on a **blocking** rule | never auto-approved; normal prompt if the user's own prompt aimed a lift verb (above, or unblock) at that rule, else denied ("only the user can lift a rule") |
 
-- Auto-approval needs a single plain command: no `;`, `&&`, `|`, `$`, backticks or redirects, and `nsit` must resolve to this plugin's own binary. A chained command falls back to the normal prompt.
+- Auto-approval needs a plain command: no `$`, backticks, `||` or redirects (a chain may redirect to `/dev/null`), and `nsit` must resolve to this plugin's own binary.
+- A chain (`;`, `&&`, `|`) is auto-approved only when its `nsit` parts are in the first row and every other part is read-only (`cat`, `ls`, `git status`...) with every path inside the project and not a secret file (`.env*`, `*.pem`, `id_*`, `credentials*`). Anything else gets the normal prompt.
 
 ## Network
 
@@ -163,7 +164,7 @@ Run each in `./try-plugin ~/some-project`; most pay off in the next session.
 - The scrubber does not catch a password written as `user / <value>` (too ambiguous); a bare `pass <value>` is caught only when the value looks random.
 - Staleness checks paths and commands only, not whether a line's meaning still holds.
 - Path rule files rely on Claude Code's native `paths:` loading, which fires when a matching file is read.
-- Failure learning needs a recognisable error cause or a failing project script. Test assertion failures are ignored on purpose.
+- Failure learning needs a recognisable error cause or a failing project script. Test assertion failures are ignored on purpose. A chain that exits 0 is read from its error output (`error:`, `make: *** [t] Error N`, `npm ERR!`), so a chained `cat` of a file holding such lines can also be read as a failure.
 - Each hook event starts python3 (tens of ms). Expiry checks can call git before tool calls (cached 60s).
-- Chained `nsit` commands are not auto-approved by design, so they cost a permission prompt.
+- Chained `nsit` commands with anything but in-project read-only commands (`rg`, `grep -r`, `~`, `$`, outside paths) cost a permission prompt.
 - E2E numbers are n=1 per scenario on the latest run (n=2-3 in the experiment docs), Sonnet only.

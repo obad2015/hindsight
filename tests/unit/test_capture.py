@@ -76,7 +76,12 @@ class CaptureTest(unittest.TestCase):
             ("double-quoted backticks run code", "PreToolUse", _bash('nsit enforce --rule "`src/gen/`" --tool Edit --glob x'), None),
             ("relax of no blocking rule goes to the prompt", "PreToolUse", _bash("nsit relax ab12"), None),
             *[(f"chain not allowed: {c}", "PreToolUse", _bash(c), None) for c in (
-                "nsit list; rm -rf /", "nsit list; cat ~/.aws/credentials", "cat a.ts && nsit list", "nsit why a | sh")],
+                "nsit list; rm -rf /", "nsit list; cat ~/.aws/credentials", "cat .env; nsit list", "nsit why a | sh",
+                "nsit list; cat /etc/hosts", "nsit list; cat ../x", "nsit list; ls /etc/*", "nsit list; cat a > b",
+                "nsit list; cat $HOME/x", "nsit list; cat key.pem", "nsit list; git show HEAD:.env", "nsit list; grep -r k .",
+                "nsit list || cat a", "nsit forget ab12; cat a")],
+            *[(f"chain allowed: {c}", "PreToolUse", _bash(c), "allow") for c in (
+                "cat a.ts && nsit list", "nsit why src/a.ts | head -5", "git status 2>/dev/null; nsit list", "ls src/*.ts; nsit list")],
             ("substitution not allowed", "PreToolUse", _bash('nsit remember --text "$(cat .env)"'), None),
             ("ansi-c quote not allowed", "PreToolUse", _bash("nsit list $'\\'' ; echo PWNED #'"), None),
             ("newline not allowed", "PreToolUse", _bash("nsit list\necho PWNED"), None),
