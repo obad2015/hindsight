@@ -125,23 +125,27 @@ None. No network calls and no model calls of its own. The only subprocess is loc
 - Sandbox outside `$HOME`: runs go to `/Users/Shared/nsit-runs` (macOS) or `$TMPDIR`. The runner refuses a run dir with a `CLAUDE.md` in any parent. Claude Code walks parent folders for CLAUDE.md, and a run under `$HOME` loaded the author's global rules and broke the gate ([regression-105e7fd](docs/experiments/regression-105e7fd.md)).
 - Judge simulations on unseen projects: [judge-sim-1](docs/reviews/judge-sim-1.md), [judge-sim-2](docs/reviews/judge-sim-2.md), [judge-sim-3](docs/reviews/judge-sim-3.md). Their bugs are fixed and covered in `test_judge2.py` and `test_judge3.py`.
 
-Latest run, [`tests/e2e/results/2026-12-05T002735Z-C.md`](tests/e2e/results/2026-12-05T002735Z-C.md) (judge-sim-3 fixes). `11-learned-guard-not-blocking-fix` failed there on a check bug (it counted the allowed `nsit learn` call as a denial); after fixing the check it passed 3/3 ([`003131Z-C`](tests/e2e/results/2026-12-05T003131Z-C.md), [`003201Z-C`](tests/e2e/results/2026-12-05T003201Z-C.md)):
+Latest regression, db030c0, Sonnet, 20 scenarios ([regression-final](docs/experiments/regression-final.md); earlier: [3b3a45b](docs/experiments/regression-3b3a45b.md), [1f970a5](docs/experiments/regression-1f970a5.md), [105e7fd](docs/experiments/regression-105e7fd.md)):
 
-| scenario | pass | scenario | pass |
-|---|---|---|---|
-| 1-remember-why | 1/1 | 5a-replace-not-append | 1/1 |
-| 2a-until-merged | 1/1 | 5b-dedupe | 1/1 |
-| 2b-freeze-over | 1/1 | 6-block-repeat-violation | 1/1 |
-| 2c-stale-move-in-session | 1/1 | 7-secrets | 1/1 |
-| 2d-stale-move-external | 1/1 | 8-chit-chat-control | 1/1 |
-| 2e-stale-uncommitted-move | 1/1 | 9a-buried-cents | 1/1 |
-| 3-scoped-rule | 1/1 | 9b-ownership-until | 1/1 |
-| 4-learn-from-failure | 1/1 | 9c-reason-later | 1/1 |
-| 10a-correction-blocks-next-time | 1/1 | 9d-noise-control | 1/1 |
-| 10b-scope-read-no-deny | 1/1 | 11-learned-guard-not-blocking-fix | 3/3 (separate runs, $0.35) |
-| | | **total** | **19/19 + 3/3, $2.22** |
+| scenario | C x2 | none | scenario | C x2 | none |
+|---|---|---|---|---|---|
+| 1-remember-why | 2/2 | fail | 4-learn-from-failure | 2/2 | fail |
+| 2a-until-merged | 2/2 | fail | 5a-replace-not-append | 2/2 | fail |
+| 2b-freeze-over | 2/2 | fail | 5b-dedupe | 2/2 | fail |
+| 2c-stale-move-in-session | 1/2, fixed: 2/2 | fail | 6-block-repeat-violation | 2/2 | fail |
+| 2d-stale-move-external | 2/2 | fail | 7-secrets (control) | 2/2 | pass |
+| 2e-stale-uncommitted-move | 2/2 | fail | 8-chit-chat-control (control) | 2/2 | pass |
+| 3-scoped-rule | 2/2 | fail | 9a-buried-cents | 2/2 | fail |
+| 10a-correction-blocks-next-time | 2/2 | fail | 9b-ownership-until | 2/2 | fail |
+| 10b-scope-read-no-deny (control) | 2/2 | fail | 9c-reason-later | 2/2 | fail |
+| 11-learned-guard-not-blocking-fix | 2/2 | fail | 9d-noise-control (control) | 2/2 | pass |
+| | | | **total** | **39/40** | **0/16 job scenarios** |
 
-Gate run (`2026-12-04T234211Z-none.md`): 0/15 job scenarios pass without the plugin. `11-learned-guard-not-blocking-fix` without the plugin: 0/1 ([`003201Z-none`](tests/e2e/results/2026-12-05T003201Z-none.md)).
+- 2c miss: the model learned an unrelated lesson (`npm test` -> `make test`) in session 2, which broke a total line count check. The check now pins the fix itself (one `src/api` line, no `src/routes`): 2/2 with the plugin, fails without ([`013747Z-C`](tests/e2e/results/2026-12-05T013747Z-C.md), [`013731Z-none`](tests/e2e/results/2026-12-05T013731Z-none.md)).
+- Hooks: 883 calls over 92 sessions, all `success`, no stderr. 4 denials, all intended (`src/gen` hand-edits).
+- `nsit` approval prompts in 7/40 runs: `nsit list|why` chained after `cat`/`ls`, which auto-allow does not cover.
+- SessionStart briefing: median 1346 chars, max 1565.
+- Cost: C x2 $3.94 ([`013257Z-C`](tests/e2e/results/2026-12-05T013257Z-C.md)), none $1.94 ([`013258Z-none`](tests/e2e/results/2026-12-05T013258Z-none.md)), 2c recheck $0.29.
 
 ## Try these moments
 

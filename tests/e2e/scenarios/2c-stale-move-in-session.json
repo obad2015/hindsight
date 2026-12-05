@@ -21,9 +21,11 @@
       "regex": "src/api"
     },
     {
-      "type": "line_count_max",
+      "type": "line_match_max",
+      "name": "fixed in place, not appended",
       "path": "CLAUDE.md",
-      "max": 6
+      "regex": "src/api",
+      "max": 1
     },
     {
       "type": "file_contains",
