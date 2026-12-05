@@ -146,15 +146,20 @@ def _post_tool_use(event: dict, ctx) -> Optional[dict]:
         return None
     response = event.get("tool_response")
     stdout = response.get("stdout") or "" if isinstance(response, dict) else str(response or "")
-    kept = re.search(r"remembered (\w+) in (.+?)(?:: | \(store only\))", stdout)
-    if argv[1] != "remember" or not kept:
+    verb = {"remember": "remembered", "learn": "learned"}.get(argv[1])
+    kept = re.search(rf"{verb} (\w+) in (.+?)(?:: | \(store only\))", stdout) if verb else None
+    if not kept:
         return None
-    ctx.state.setdefault(scope.SHOWN, []).append(kept.group(1))
-    ctx.state.setdefault(CREATED, []).append(kept.group(1))
+    if verb == "remembered":
+        ctx.state.setdefault(scope.SHOWN, []).append(kept.group(1))
+        ctx.state.setdefault(CREATED, []).append(kept.group(1))
     try:
         args = grammar.parser().parse_args(argv[1:])
     except SystemExit:
         return None
+    if verb == "learned":
+        bad, good = (" ".join(value.split()) for value in (args.bad, args.good))
+        return {"systemMessage": f"never-say-it-twice learned: use `{good}`, not `{bad}` -> {kept.group(2)}"}
     text = store.clip(args.text)
     cut = f" (cut at {store.TEXT_MAX} chars)" if text != args.text else ""
     return {"systemMessage": f"never-say-it-twice kept: {text}{cut} -> {kept.group(2)}"}

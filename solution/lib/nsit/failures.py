@@ -108,12 +108,13 @@ def _record(ctx, command: str, error: str, script: bool = False, named: bool = F
     script_error = script and bool(_first_error_line(error)) and not ASSERTION.search(error)
     if "--exit-code" in command.split() or not (named or script_error) or any(failure["cmd"] == command for failure in seen):
         return None
-    seen.append({"cmd": command, "error": redact.scrub(_first_error_line(error), str(ctx.root)), "named": named})
+    first = redact.scrub(_first_error_line(error), str(ctx.root))
+    seen.append({"cmd": command, "error": first, "named": named})
     del seen[:-10]
     return {"additionalContext": (
         "never-say-it-twice: this command failed. Once you find the working way, record it: "
         f"{_learn_command(ctx.root, command, '<working command>')}."
-    )}
+    ), "systemMessage": f"never-say-it-twice noted: `{command}` failed ({first[:80]})"}
 
 
 def _on_failure(event: dict, ctx) -> Optional[dict]:

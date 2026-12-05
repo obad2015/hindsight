@@ -298,8 +298,10 @@ def scan(root: Path, related: Optional[List[str]] = None, moves: Optional[Dict[s
 def _nudge(lines: List[str]) -> Optional[dict]:
     if not lines:
         return None
+    shown = [line.replace(" line ", ":", 1).replace(" which no longer exists", "").rstrip(".") for line in lines]
     return {"additionalContext": "never-say-it-twice: stale instruction. " + " ".join(lines)
-            + " Update that line now with Edit, in place: change only the stale part, add no new line."}
+            + " Update that line now with Edit, in place: change only the stale part, add no new line.",
+            "systemMessage": "\n".join(f"never-say-it-twice: {line}" for line in shown)}
 
 
 def _on_session_start(event: dict, ctx) -> Optional[dict]:

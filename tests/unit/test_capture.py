@@ -116,6 +116,9 @@ class CaptureTest(unittest.TestCase):
             ("remember shows cut text", "PostToolUse",
              {**_bash(f"nsit remember --text '{'word ' * 60}tail'"), "tool_response": {"stdout": "remembered ab12 in CLAUDE.md: - x"}},
              "word... (cut at 240 chars) -> CLAUDE.md"),
+            ("learn shows learned", "PostToolUse",
+             {**_bash("nsit learn --bad 'npm  test' --good 'make test'"), "tool_response": {"stdout": "learned ab12 in CLAUDE.md: - x"}},
+             "learned: use `make test`, not `npm test` -> CLAUDE.md"),
         ]
         for label, name, event, expected in cases:
             with self.subTest(label):

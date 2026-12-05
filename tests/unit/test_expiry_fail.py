@@ -78,11 +78,13 @@ class ExpiryFailTest(unittest.TestCase):
             ("fresh tree is quiet", "", None, []),
             ("git mv in session hints new dir", moved,
              ("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "git mv src/routes src/api"}}),
-             ["CLAUDE.md line 3 points at `src/routes/`", "(moved to `src/api/`?)"]),
+             ["CLAUDE.md line 3 points at `src/routes/`", "(moved to `src/api/`?)",
+              "never-say-it-twice: CLAUDE.md:3 points at `src/routes/` (moved to `src/api/`?)"]),
             ("external rename without git via snapshot", "mv src/routes src/handlers", ("SessionStart", {}),
              ["moved to `src/handlers/`?"]),
             ("missing make target and npm script", "printf 'gen:\\n' > Makefile && echo '{}' > package.json",
-             ("SessionStart", {}), ["Makefile has no `test` target", "package.json has no `lint` script"]),
+             ("SessionStart", {}), ["Makefile has no `test` target", "package.json has no `lint` script",
+                                    "never-say-it-twice: CLAUDE.md:2 says `make test` but"]),
             ("make include and multi-target lines", "printf 'include x.mk\\nlint test:\\n' > Makefile", ("SessionStart", {}), []),
             ("same name elsewhere gives no hint", "mkdir other && touch other/orders.js && rm src/routes/orders.js",
              ("SessionStart", {}), ["points at `src/routes/orders.js` which no longer exists."]),
@@ -126,6 +128,7 @@ class ExpiryFailTest(unittest.TestCase):
         bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
         out = self.hook("PostToolUseFailure", {**bash, "error": "Exit code 1\nError: TEST_DB_URL is not set."})
         self.assertIn("nsit learn --bad 'npm test'", out)
+        self.assertIn("never-say-it-twice noted: `npm test` failed (Error: TEST_DB_URL is not set.)", out)
         piped = {"tool_name": "Bash", "tool_input": {"command": "cat package.json; npm test 2>&1 | tail -5"},
                  "tool_response": {"stdout": "{}\nError: TEST_DB_URL is not set.", "stderr": ""}}
         self.assertIn("nsit learn --bad 'npm test'", self.hook("PostToolUse", piped, "p2"))
