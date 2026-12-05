@@ -89,6 +89,14 @@ READABLE = [
     "PIN entry screen",
     "login page redirects to /home",
     "we pin numpy==1.26 and always pass --no-cache",
+    "password reset flow must use email links",
+    "password hashing uses bcrypt",
+    "api key rotation happens monthly",
+    "passphrase length is at least 12",
+    "deploy key lives in 1Password",
+    "password policy requires symbols",
+    "never log the password value",
+    "store credentials in vault only",
 ]
 
 

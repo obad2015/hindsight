@@ -134,7 +134,8 @@ class CaptureTest(unittest.TestCase):
                     self.assertIn(expected, out)
 
     def test_review_probes_never_persist(self):
-        found = [random.choice(string.ascii_uppercase) + "".join(random.choices(string.ascii_lowercase, k=6)) for _ in range(10)]
+        found = [random.choice(string.ascii_uppercase) + "".join(random.choices(string.ascii_lowercase, k=6)) for _ in range(9)]
+        found.append("".join(random.choices("bcdfghjklmnpqrstvwxz", k=7)))
         out = [_hook(self.root, "UserPromptSubmit", {"prompt": prompt.format(*found)}) for prompt in (
             "Password is {0}. I told you twice, Staging pw is {1}.", "Lena said token {2}, the freeze is over.",
             "Shared login: admin / {3}", "Forget the rule about {4}."
