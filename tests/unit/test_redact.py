@@ -79,6 +79,16 @@ READABLE = [
     "the admin panel is at admin/dashboard-v2",
     "account 1 / build2024a",
     "user:abc12345",
+    "All tests must pass before merging",
+    "that is why we pin numpy",
+    "the build token expires daily",
+    "we pin the node version",
+    "pass the --verbose flag",
+    "the session token expires after 1h",
+    "tests must pass locally",
+    "PIN entry screen",
+    "login page redirects to /home",
+    "we pin numpy==1.26 and always pass --no-cache",
 ]
 
 

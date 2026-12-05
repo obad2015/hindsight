@@ -25,10 +25,12 @@ WORD_ENDINGS = ("tion", "tions", "ment", "ments", "ness", "able", "ible", "ity",
 LOGIN_NAMES = r"(?:login|user(?:name)?|admin|credentials?|password|account)"
 QUOTED = r"\"[^\"\n]*\"|'[^'\n]*'"
 PLACEHOLDER = re.compile(r"(?i)<[^<>]*>?|\$\{?\w+\}?|\.{3,}|\*{3,}|x{3,}|changeme|your[-_][\w-]+")
-SECRET_NOUN = (
-    r"(?<![\w-])(?:(?:api|access|secret|private|wi-?fi|deploy|signing|license)[ _-]?keys?|pass(?:words?|wd|phrase|code)?|"
-    r"pwd?|pin|tokens?|secrets?|credentials?|creds)(?![\w-])"
+CREDENTIAL_NOUNS = (
+    r"(?:api|access|secret|private|wi-?fi|deploy|signing|license)[ _-]?keys?|pass(?:words?|wd|phrase|code)|pwd?|credentials?|creds"
 )
+CREDENTIAL_NOUN = r"(?<![\w-])(?:" + CREDENTIAL_NOUNS + r")(?![\w-])"
+SECRET_NOUN = r"(?<![\w-])(?:" + CREDENTIAL_NOUNS + r"|pass|pin|tokens?|secrets?)(?![\w-])"
+VERB_BEFORE = re.compile(r"(?i)\b(?:must|should|to|will|can|cannot|can['’]t|don['’]t|doesn['’]t|did|didn['’]t|we|they|you|i|always|never)\s+$")
 NOUN_VALUE = r"(" + QUOTED + r"|(?=[^\s\"'`,;]*[A-Za-z0-9])[^\s\"'`,;]+)"
 STOPWORDS = {
     "is", "the", "a", "required", "missing", "set", "unset", "stored", "rotated", "managed", "configured", "needed", "empty",
@@ -80,23 +82,41 @@ def _letters(match: "re.Match[str]") -> str:
     return _redact_value(match.group(1), match.group(2))
 
 
-def _bare_letters(match: "re.Match[str]") -> str:
-    value = match.group(2)
-    if (value.isalpha() and len(value) < 12) or not re.search(r"[A-Za-z]", value):
-        return match.group(0)
+def _random(value: str) -> bool:
     vowels = sum(letter in "aeiou" for letter in value.lower())
     random = re.search(r"[^aeiou]{5}", value.lower()) or vowels * 5 < len(value) or re.search(r"[a-z][A-Z]", value)
-    return _letters(match) if random and not value.lower().endswith(WORD_ENDINGS) else match.group(0)
+    return bool(random) and not value.lower().endswith(WORD_ENDINGS)
+
+
+def _verb(match: "re.Match[str]") -> bool:
+    return bool(re.match(r"(?i)(?:pass|pin)\b", match.group(1)) and VERB_BEFORE.search(match.string, 0, match.start()))
+
+
+def _bare_letters(match: "re.Match[str]") -> str:
+    value = match.group(2)
+    if (value.isalpha() and len(value) < 12) or not re.search(r"[A-Za-z]", value) or _verb(match):
+        return match.group(0)
+    return _letters(match) if _random(value) else match.group(0)
 
 
 def _noun_value(match: "re.Match[str]") -> str:
     prefix, value = match.group(1), match.group(2)
+    if _verb(match):
+        return match.group(0)
     if value[:1] in "\"'":
         return _redact_value(prefix, value)
     core = value.rstrip(".!?:)")
     if core.lower() in STOPWORDS or core.startswith("[REDACTED") or PLACEHOLDER.fullmatch(core):
         return match.group(0)
     return prefix + R + value[len(core) :]
+
+
+def _shaped_noun_value(match: "re.Match[str]") -> str:
+    value = match.group(2).strip("\"'").rstrip(".!?:)")
+    shaped = re.fullmatch(r"\d{4,}", value) or re.search(r"[!@#$%^&*+=~|\\<>{}]", value)
+    if shaped or (len(value) >= 6 and (re.search(r"\d", value) and re.search(r"[A-Za-z]", value) or _random(value))):
+        return _noun_value(match)
+    return match.group(0)
 
 
 def _always(match: "re.Match[str]") -> str:
@@ -149,7 +169,9 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
         (r"(?<![A-Za-z0-9])(?=[A-F0-9]*[0-9])[A-F0-9]{32,}(?![A-Za-z0-9])", R),
         (r"(?i)(" + SECRET_NOUN + r"\s+for\b[^.\n]{0,40}?\s(?:is|=|:)\s*)" + NOUN_VALUE, _noun_value),
-        (r"(?i)(" + SECRET_NOUN + r"(?:\s+(?:is|was|are)\s+|\s*[:=]\s*|\s+))" + NOUN_VALUE, _noun_value),
+        (r"(?i)(" + SECRET_NOUN + r"(?:\s+(?:is|was|are)\s+|\s*[:=]\s*))" + NOUN_VALUE, _noun_value),
+        (r"(?i)(" + CREDENTIAL_NOUN + r"\s+)" + NOUN_VALUE, _noun_value),
+        (r"(?i)(" + SECRET_NOUN + r"\s+)" + NOUN_VALUE, _shaped_noun_value),
         (r"(?i)(\bwith\s+)" + NOUN_VALUE + r"(?=\s+as\s+(?:(?:the|a|an|my|our|your)\s+)?(?:\w+\s+)?" + SECRET_NOUN + ")", _noun_value),
         (r"(?i)(\blogins?\b[\s:=]*(?:is\s+)?[\w.@-]+\s*[/:]\s*)" + NOUN_VALUE, _noun_value),
     )
