@@ -104,6 +104,11 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
             _letters,
         ),
         (r"(?i)(\b(?:pass|password|passwd|passphrase)\s+)([A-Za-z0-9!@#$%^&*]{8,})(?![\w-])", _bare_letters),
+        (
+            r"(?i)(\b(?:login|user(?:name)?|admin|credentials?|password|account)\b(?:[^\n/:]{0,40}?[\w.@-])?(?:\s+/\s+|:))"
+            r"((?=[^\s/:]*[A-Za-z])(?=[^\s/:]*\d)[^\s\"'`,;/:]{8,})(?![/:])",
+            _always,
+        ),
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
     )
 )

@@ -240,6 +240,14 @@ def session_state(root: Path, session_id: str) -> Iterator[dict]:
             write_json(path, kept)
 
 
+def latest_state(root: Path) -> dict:
+    try:
+        paths = sorted((nsit_dir(root) / "state").glob("*.json"), key=lambda path: path.stat().st_mtime)
+    except OSError:
+        return {}
+    return read_json(paths[-1], {}) if paths else {}
+
+
 def delete_state(root: Path, session_id: str) -> None:
     _state_path(root, session_id).unlink(missing_ok=True)
 

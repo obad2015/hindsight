@@ -17,7 +17,7 @@ TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
 GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
 CLAUDE = ("# Shop\n- Run tests with `make test`.\n- API handlers live in `src/routes/`.\n- Use `npm run lint`.\n"
           "- Orders: `src/routes/orders.js`, imported as `src/routes/users`.\n- Talk client/server, e.g. `path/to/thing.ts`.\n"
-          "```\ncat src/legacy/x.js\n```\n")
+          "```\ncat src/legacy/x.js\n```\n- Seed with `python3 scripts/seed.py`.\n")
 
 
 class ExpiryFailTest(unittest.TestCase):
@@ -93,11 +93,13 @@ class ExpiryFailTest(unittest.TestCase):
             ("uncommitted delete before first scan", commit + " && rm src/routes/orders.js" + unseen, ("SessionStart", {}),
              ["points at `src/routes/orders.js` which no longer exists."]),
             ("committed repo first scan is quiet", commit + unseen, ("SessionStart", {}), []),
+            ("path inside a command, external git mv", commit + " && mkdir tools && git mv scripts/seed.py tools/ && git "
+             + " ".join(GIT) + " commit -qm mv", ("SessionStart", {}), ["`scripts/seed.py` which no longer exists (moved to `tools/seed.py`?)"]),
         ]
         for name, change, event, expected in cases:
             with self.subTest(name):
                 self.setUp()
-                self.sh("mkdir -p src/routes && touch src/routes/orders.js src/routes/users.js",
+                self.sh("mkdir -p src/routes scripts && touch src/routes/orders.js src/routes/users.js scripts/seed.py",
                         "printf 'test:\\nlint:\\n' > Makefile", """echo '{"scripts":{"lint":"x"}}' > package.json""")
                 (self.root / "CLAUDE.md").write_text(CLAUDE)
                 self.assertNotIn("stale", self.hook("SessionStart", {}, "s0"))
@@ -165,6 +167,10 @@ class ExpiryFailTest(unittest.TestCase):
         self.assertRegex((self.root / "CLAUDE.md").read_text(), r"^# Shop\n- Use `make test`, not `npm test`: tests need TEST_DB_URL \(.*\)\n$")
         match = store.active(self.root)[0]["enforce"][0]["match"]
         self.assertEqual([bool(re.search(match, c)) for c in ("npm test", "npm run test -- -x", "npm testing")], [True, True, False])
+        guard = store.active(self.root)[0]["enforce"][0]
+        self.assertEqual((guard["dir"], guard["env"]), (".", ["TEST_DB_URL"]))
+        for command in ("TEST_DB_URL=x npm test", "npm test --prefix tools", "cd tools && npm test"):
+            self.assertNotIn("deny", self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": command}}, "s4"))
         denied = self.hook("PreToolUse", bash, "s2")
         self.assertIn('"permissionDecision": "deny"', denied)
         self.sh("printf 'test:\\n' > Makefile")

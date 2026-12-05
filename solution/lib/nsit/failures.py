@@ -24,6 +24,8 @@ PROJECT_SCRIPT = re.compile(
 )
 PIPE_TAIL = re.compile(r"(?:\s*(?<!\|)\|(?!\|)\s*[^|;&]+)+$")
 MAKE_ERROR = re.compile(r"\*\*\* \[(?:\S*:\d+: )?([^\]\s]+)\] Error \d")
+MISSING_ENV = re.compile(r"\b([A-Z][A-Z0-9_]{2,})['\"]?\s+(?:is not set|must be set|is required|is undefined|not set)\b"
+                         r"|environment variable\s+['\"]?([A-Z][A-Z0-9_]{2,})")
 ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|.*\berror:|npm ERR!|.*\*\*\* \[.*\] Error \d|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 
 
@@ -102,14 +104,18 @@ def _learn_command(root: Path, bad: str, good: str) -> str:
     return f"`{command} --replace {shlex.quote(found)}` (drop --replace if that line did not lead to the failing command)"
 
 
-def _record(ctx, command: str, error: str, script: bool = False, named: bool = False) -> Optional[dict]:
+def _record(ctx, event: dict, command: str, error: str, script: bool = False, named: bool = False) -> Optional[dict]:
     seen = ctx.state.setdefault("failures", [])
     named = named or _learnable(error)
     script_error = script and bool(_first_error_line(error)) and not ASSERTION.search(error)
     if "--exit-code" in command.split() or not (named or script_error) or any(failure["cmd"] == command for failure in seen):
         return None
     first = redact.scrub(_first_error_line(error), str(ctx.root))
-    seen.append({"cmd": command, "error": first, "named": named})
+    full = _normalize((event.get("tool_input") or {}).get("command") or "", ctx.root)
+    folder = next((folder for part, folder in reversed(scope.part_dirs(full)) if part.startswith(command)), "")
+    env = sorted({name for pair in MISSING_ENV.findall(error) for name in pair if name})
+    seen.append({"cmd": command, "error": first, "named": named,
+                 "dir": scope.rel_path(ctx.root, event.get("cwd"), folder), "env": env})
     del seen[:-10]
     return {"additionalContext": (
         "never-say-it-twice: this command failed. Once you find the working way, record it: "
@@ -123,7 +129,7 @@ def _on_failure(event: dict, ctx) -> Optional[dict]:
     parts = _parts(_normalize((event.get("tool_input") or {}).get("command") or "", ctx.root))
     if not parts or not _runner(parts[-1]):
         return None
-    return _record(ctx, parts[-1], str(event.get("error") or ""), bool(PROJECT_SCRIPT.match(parts[-1])))
+    return _record(ctx, event, parts[-1], str(event.get("error") or ""), bool(PROJECT_SCRIPT.match(parts[-1])))
 
 
 def _on_success(event: dict, ctx) -> Optional[dict]:
@@ -143,11 +149,11 @@ def _on_success(event: dict, ctx) -> Optional[dict]:
         target = MAKE_ERROR.search(output)
         made = [part for part in parts if target and part.split()[0] == "make" and target.group(1) in part.split()]
         if made:
-            return _record(ctx, made[0], output, named=True)
+            return _record(ctx, event, made[0], output, named=True)
         head = PIPE_TAIL.sub("", command)
         last = _parts(head)
         if head != command and last and _runner(last[-1]) and not any(map(_runner, _parts(command[len(head):]))):
-            return _record(ctx, last[-1], output, bool(PROJECT_SCRIPT.match(last[-1])))
+            return _record(ctx, event, last[-1], output, bool(PROJECT_SCRIPT.match(last[-1])))
     if ctx.state.get("learned") or ctx.state.get("pair"):
         return None
     for failed in reversed([failure for failure in ctx.state.get("failures", []) if failure.get("named", True)]):
@@ -178,6 +184,9 @@ def learn(root: Path, args) -> int:
     bad, good = (" ".join(value.split()) for value in (args.bad, args.good))
     why = args.why
     matcher = _guard_for(bad, good)
+    failed = next((f for f in reversed(store.latest_state(root).get("failures", [])) if f["cmd"] == bad), None)
+    if matcher and failed:
+        matcher.update({key: failed[key] for key in ("dir", "env") if failed.get(key)})
     with store.locked(root):
         try:
             found = render.find(root, redact.scrub(args.replace, root_str)) if args.replace else None

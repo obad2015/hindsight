@@ -54,7 +54,11 @@ def _hits(matcher: dict, root: Path, event: dict) -> bool:
     wanted = set(matcher["tool"].split("|")) | ({*scope.FILE_TOOLS, "Bash"} if "any" in matcher["tool"] else set())
     command = tool_input.get("command") or ""
     if tool == "Bash" and "Bash" in wanted:
-        return any(scope.regex_hit(matcher["match"], part) for part in scope.subcommands(command))
+        if any(re.search(rf"(?<![\w$]){re.escape(name)}=", command) for name in matcher.get("env", [])):
+            return False
+        return any(scope.regex_hit(matcher["match"], part)
+                   and matcher.get("dir") in (None, scope.rel_path(root, event.get("cwd"), folder))
+                   for part, folder in scope.part_dirs(command))
     if not wanted & set(scope.FILE_TOOLS):
         return False
     paths = [scope.file_path(tool_input)] if tool in scope.FILE_TOOLS else scope.write_targets(command) if tool == "Bash" else []
@@ -147,11 +151,15 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         gate = _on_bash_nsit(event, ctx)
         if gate:
             return gate
+    parts = scope.subcommands((event.get("tool_input") or {}).get("command") or "")
     reasons, notes, lifts, broken, attempted = [], [], [], [], []
     for item in ctx.memory["items"]:
         if item["status"] != "active":
             continue
-        hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, event)]
+        named = scope.named_commands(item["text"])
+        kept = [part for part in parts if not any(part == n or part.startswith(n + " ") for n in named)]
+        probe = event if kept == parts else {**event, "tool_input": {**event["tool_input"], "command": "\n".join(kept)}}
+        hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, probe)]
         if not hit:
             continue
         specific = max(len(re.sub(r"[*?{}]", "", match)) for match in hit)

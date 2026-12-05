@@ -6,7 +6,7 @@ import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from nsit import render, store
 
@@ -32,6 +32,8 @@ PY_OPEN = re.compile(r"""open\(\s*(['"])(.+?)\1\s*,\s*(?:mode\s*=\s*)?['"][wax]"
 SED_WRITES = re.compile(r"(?:^|[^A-Za-z\\])[wWe](?![A-Za-z])|/[gpiImM0-9]*[wWe](?![A-Za-z])")
 AWK_WRITES = re.compile(r"[>|]|\bsystem\b|\bgetline\b|^-i|^--inplace")
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
+NEGATED = re.compile(r"(?:\bnot|\bnever|\binstead of|\bavoid|\bno longer)\s*$", re.I)
+DIR_FLAGS = ("--prefix", "-C", "--cwd", "--dir", "--directory")
 
 
 def expand(pattern: str) -> List[str]:
@@ -154,8 +156,15 @@ def write_targets(command: str) -> List[str]:
             found.append(args[-1])
         elif name in ("tee", "touch", "mv", "rm"):
             found += args
-        elif name == "git" and args[:1] in (["checkout"], ["restore"]):
-            found += args[1:]
+        elif name == "git" and args[:1] == ["checkout"]:
+            split = words.index("--") if "--" in words else len(words)
+            refs = [word for word in words[words.index("checkout") + 1: split] if not word.startswith("-")]
+            paths = words[split + 1:] if split < len(words) else refs[1:]
+            found += paths if refs and refs[0] != "HEAD" else []
+        elif name == "git" and args[:1] == ["restore"]:
+            sources = [word.split("=", 1)[1] for word in words if word.startswith("--source=")]
+            sources += [words[index + 1] for index, word in enumerate(words[:-1]) if word in ("-s", "--source")]
+            found += [arg for arg in args[1:] if arg not in sources] if set(sources) - {"HEAD"} else []
         elif name == "sort":
             found += [word[2:] or next(iter(words[index + 1:]), "") for index, word in enumerate(words) if word.startswith("-o")]
             found += [word.split("=", 1)[1] for word in words if word.startswith("--output=")]
@@ -205,7 +214,23 @@ def file_path(tool_input: dict) -> str:
 
 
 def deny_reason(item: dict) -> str:
-    return f"never-say-it-twice: {render.describe(item)}. Re-run if it still applies."
+    return (f"never-say-it-twice: {render.describe(item)}. Ask the user before doing this; "
+            "re-run only if their request clearly overrides the rule.")
+
+
+def named_commands(text: str) -> List[str]:
+    return [m.group(1).strip() for m in re.finditer(r"`([^`\n]+)`", text) if not NEGATED.search(text[: m.start()])]
+
+
+def part_dirs(command: str) -> List[Tuple[str, str]]:
+    out, folder = [], ""
+    for words in command_words(command):
+        given = [words[i + 1] for i, word in enumerate(words[:-1]) if word in DIR_FLAGS]
+        given += [word.split("=", 1)[1] for word in words if word.split("=", 1)[0] in DIR_FLAGS and "=" in word]
+        out.append((" ".join(words), os.path.join(folder, *given[:1])))
+        if words[0] == "cd":
+            folder = os.path.join(folder, words[1]) if len(words) > 1 else ""
+    return out
 
 
 def deny_text(reasons: List[str], target: str) -> str:

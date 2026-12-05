@@ -43,6 +43,8 @@ SECRETS = [
     ("auth_header", 'curl -H "Authorization: token ' + "pumpkin42" + '" x', "pumpkin42"),
     ("bare_pass", "db user app, pass " + LETTERS + ", host h", LETTERS),
     ("bare_pass_mixed", "db user app, pass " + "hunter2xk!" + " host h", "hunter2xk!"),
+    ("user_slash_pass", "use the staging login admin / " + "Tr0ub4dor-x9", "Tr0ub4dor-x9"),
+    ("user_colon_pass", "log in as user:" + "hunt3r2024x", "hunt3r2024x"),
 ]
 
 READABLE = [
@@ -63,6 +65,7 @@ READABLE = [
     "the access code is mangoes",
     "the key is supplied via the DEPLOY_TOKEN env var",
     "the password is rotated weekly",
+    "the admin panel is at admin/dashboard-v2",
 ]
 
 

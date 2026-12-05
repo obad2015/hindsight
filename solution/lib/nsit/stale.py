@@ -18,7 +18,6 @@ MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 MAKE_DIR_FLAGS = ("-C", "-f", "--directory", "--file", "--makefile")
 BACKTICK = re.compile(r"`([^`\n]+)`")
 BARE_PATH = re.compile(r"(?<![\w`/.:~$-])((?:\.\.?/)?[\w.-]+(?:/[\w.-]+)+/?)")
-NEGATED = re.compile(r"(?:\bnot|\bnever|\binstead of|\bavoid|\bno longer)\s*$", re.I)
 PM_BUILTINS = {"install", "i", "add", "remove", "rm", "ci", "exec", "dlx", "why", "init", "create", "update", "up",
                "outdated", "publish", "link", "x", "audit", "list", "ls", "config", "help", "-v", "--version",
                "workspace", "workspaces", "global", "bin", "node"}
@@ -80,12 +79,15 @@ def refs(root: Path, path: Path) -> List[Ref]:
             continue
         for match in BACKTICK.finditer(line):
             token = match.group(1).strip()
-            if NEGATED.search(line[: match.start()]):
+            if scope.NEGATED.search(line[: match.start()]):
                 continue
             if _command(token):
                 found.append(Ref(rel, number, token, base, True))
             elif _pathlike(token, base, True):
                 found.append(Ref(rel, number, token, base, False))
+            elif " " in token:
+                found += [Ref(rel, number, word, base, False) for word in token.split()
+                          if not word.startswith("-") and _pathlike(word, base, True)]
         bare = BACKTICK.sub(" ", line)
         found += [Ref(rel, number, m.group(1).rstrip("."), base, False) for m in BARE_PATH.finditer(bare)
                   if _pathlike(m.group(1).rstrip("."), base, False)]

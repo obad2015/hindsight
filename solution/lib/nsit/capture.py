@@ -10,13 +10,14 @@ from typing import List, Optional
 from nsit import grammar, redact, render, scope, store
 
 REMEMBER = (
-    'nsit remember --text "<rule>" --why "<their reason>" [--scope-paths "<glob>"] '
+    'nsit remember --text "<rule>" --why "<their reason>" [--who "<name>"] [--scope-paths "<glob>"] '
     "[--until-type date|branch_merged|path_exists|path_absent|tag_exists|manual --until-arg \"<value>\"] "
     '[--replace "<exact conflicting line>"]'
 )
 ALONE = "Run each nsit command on its own (only `| head`, `| tail` or `| wc` may follow), never chained with ; && or $(...), and single-quote text with backticks."
 STANDING = f"""never-say-it-twice keeps this project's decisions as memory through the `nsit` CLI (on PATH; remember, list, why, learn, enforce are pre-approved).
 - When the user states a decision, convention, preference, a "from now on" rule or the reason behind a habit, it is recorded once with: {REMEMBER}. A lasting convention, ownership, temporary hold or reason said in passing mid-task is recorded too, before the turn ends.
+- --who only when the user attributes the rule to a named person; else omit it (the author is the git user, who is typing).
 - A rule for one folder or file type takes --scope-paths and lands in .claude/rules/, not root CLAUDE.md. A temporary rule takes --until-type.
 - When a CLAUDE.md line already says something this contradicts or updates, that exact line goes to --replace, so no contradiction is appended.
 - Secret values never go into memory: only the variable name or where it lives.
@@ -30,6 +31,7 @@ AUTO_ALLOW = ("remember", "list", "why", "learn", "doctor")
 PLAIN_ARG = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*"|\\')*""")
 PIPE_FILTER = re.compile(r"\s*\|\s*(?:head|tail|wc)(?:\s+(?:-n\s*\d+|-\d+|-[lwc]))*\s*$")
 CREATED = "rules_created"
+PROMPT_WORDS = "prompt_words"
 OWN_NSIT = Path(__file__).resolve().parents[2] / "bin" / "nsit"
 
 CHITCHAT = re.compile(r"\b(?:never ?mind|don['’]?t worry|no worries|don['’]?t bother)\b", re.I)
@@ -90,6 +92,7 @@ def own_nsit() -> bool:
 
 
 def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
+    ctx.state[PROMPT_WORDS] = sorted(set(re.findall(r"[a-z]+", (event.get("prompt") or "").lower())))
     prompt = CHITCHAT.sub(" ", event.get("prompt") or "")
     every = sentences_of(prompt)
     correction = next((sentence for sentence in every if CORRECTION.search(sentence)), "")

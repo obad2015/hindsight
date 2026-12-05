@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
-from nsit import expiry, render, scope, store
+from nsit import expiry, render, scope, stale, store
 
 RETIRE_AFTER = 5
 FRESH_DAYS = 2
@@ -209,6 +209,7 @@ def proposals(root: Path, usage: dict, pairwise: bool = True) -> List[Proposal]:
 
 def run(root: Path) -> int:
     found = proposals(root, load_usage(root))
+    found += [Proposal("stale", line, "fix the line in place") for line in stale.scan(root, [])]
     if not found:
         print("nsit doctor: nothing to clean up")
         return 0

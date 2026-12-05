@@ -6,15 +6,19 @@ import sys
 from pathlib import Path
 from typing import List
 
-from nsit import checks, doctor, enforce, expiry, failures, grammar, redact, render, scope, store
+from nsit import capture, checks, doctor, enforce, expiry, failures, grammar, redact, render, scope, store
 
 
 def _remember(root, args) -> int:
     root_str = str(root)
+    said = store.latest_state(root).get(capture.PROMPT_WORDS)
+    who = args.who if said is None or set(re.findall(r"[a-z]+", (args.who or "").lower())) & set(said) else None
+    if args.who and not who:
+        print(f"nsit: --who {args.who} dropped, the user's prompt does not name them; using the git user")
     raw = {
         "text": args.text,
         "why": args.why,
-        "who": args.who or store.who(root),
+        "who": who or store.who(root),
         "scope": {"paths": [glob for arg in args.scope_paths for glob in re.split(r",(?![^{]*})", arg) if glob],
                   "commands": [], "task": args.scope_task},
         "until": {"type": args.until_type, "arg": args.until_arg, "note": ""} if args.until_type else None,

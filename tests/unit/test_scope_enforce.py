@@ -22,6 +22,7 @@ HOLD = {"text": "Leave src/notify alone", "until": {"type": "manual", "arg": "em
         "scope": {"paths": ["src/notify/**"], "commands": [], "task": []}}
 PING = {"text": "Ping Dana before touching src/billing/", "scope": {"paths": ["src/billing/**"], "commands": [], "task": []}}
 MD = {"text": "No markdown edits", "enforce": [{"tool": "Edit", "match": "*.md", "level": "remind"}]}
+NAMED = {"text": "Never hand-edit src/gen/, run `python3 gen.py`, not `cp x src/gen/`", "enforce": GEN["enforce"]}
 BLOCK = {**GEN, "enforce": [{"tool": "Bash", "match": "^make", "level": "remind"}, {**GEN["enforce"][0], "level": "block"}]}
 
 
@@ -55,26 +56,26 @@ CASES = [
         ("s4", tool("Bash", command="echo 1 > src/billing/x.ts"), "ctx:integer cents"),
         ("s5", tool("Bash", command="nsit remember --text 'x' --scope-paths 'src/billing/**'"), "allow:memory CLI")]),
     ("remind denies once, then reminds, then blocks", GEN, [
-        ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Re-run"),
+        ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Ask the user"),
         ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "ctx:breaks a rule"),
         ("s1", tool("Edit", file_path="ROOT/src/api.ts"), ""),
         ("s1", tool("Bash", command="nsit forget ITEM"), ""), ("s1", tool("Bash", command="nsit relax ITEM"), ""),
-        ("s2", tool("MultiEdit", file_path="ROOT/src/gen/client.ts"), "deny:Re-run"),
+        ("s2", tool("MultiEdit", file_path="ROOT/src/gen/client.ts"), "deny:Ask the user"),
         ("s2", tool("MultiEdit", file_path="ROOT/src/gen/client.ts"), "ctx:breaks a rule"),
         ("s3", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Blocked")]),
     ("block takes effect immediately", BLOCK, [
         ("s1", tool("Write", file_path="ROOT/src/gen/x.ts"), "deny:Blocked"), ("s1", read("ROOT/src/gen/x.ts"), "")]),
     ("user correction blocks the last broken rule", GEN, [
-        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"), ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "ctx:breaks"),
+        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Ask the user"), ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "ctx:breaks"),
         ("s1", prompt("I told you, don't edit generated files"), "ctx:now blocking"),
         ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Blocked")]),
     ("correction after a denied attempt blocks", GEN, [
-        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"), ("s1", prompt("This keeps happening."), "ctx:now blocking"),
+        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Ask the user"), ("s1", prompt("This keeps happening."), "ctx:now blocking"),
         ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Blocked")]),
     ("unnamed correction ignores other sessions and bare file names", GEN, [
-        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run"),
+        ("s1", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Ask the user"),
         ("s2", prompt("Not again, the flaky e2e test failed in client.ts"), ""),
-        ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Re-run")]),
+        ("s2", tool("Edit", file_path="ROOT/src/gen/a.ts"), "deny:Ask the user")]),
     ("basename glob not named by a file mention", MD, [("s1", prompt("Not again, README.md is wrong"), "")]),
     ("ping before touching is context, not a guard", PING, [
         ("s1", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana"), ("s2", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:"),
@@ -83,7 +84,7 @@ CASES = [
         *[(f"s6{c}", tool("Bash", command=f"{c} src/billing/a.ts"), "ctx:Ping Dana") for c in ("cat", "sed -n 1p", "awk 1", "diff b.ts")],
         ("s5", tool("Bash", command="cd src/billing && echo x >> a.ts"), "deny:Ping Dana")]),
     ("hold guards edits; expire allowed only after done", HOLD, [
-        ("s1", tool("Edit", file_path="ROOT/src/notify/a.py"), "deny:Re-run"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
+        ("s1", tool("Edit", file_path="ROOT/src/notify/a.py"), "deny:Ask the user"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
         ("s1", prompt("The docs branch is merged."), "ctx:nsit expire"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
         ("s1", prompt("The email-templates branch is merged."), "ctx:nsit expire"),
         ("s1", tool("Bash", command="nsit expire ITEM"), "allow:said it is done"), ("s1", tool("Bash", command="nsit expire ITEM"), "")]),
@@ -114,8 +115,11 @@ CASES = [
         (f"s{n}", tool("Bash", command=command), "deny:No rm -rf") for n, command in enumerate([
             "ls\nrm -rf b", "echo `rm -rf b`", "bash -c 'rm -rf b'", "sudo env X=1 rm -rf b", 'echo "$(rm -rf b)"',
             "sed -i s/a/b/ src/gen/x.ts", "echo x >> src/gen/y.ts", "cp a.ts src/gen/b.ts", "mv src/gen/a.ts old/",
-            "git checkout -- src/gen/a.ts"])] + [
+            "git checkout main -- src/gen/a.ts"])] + [
         ("s9", tool("Bash", command="cat src/gen/x.ts"), "")]),
+    ("reverts and the command the rule names pass", NAMED, [
+        ("s1", tool("Bash", command="python3 gen.py > src/gen/a.ts"), ""), ("s1", tool("Bash", command="git checkout -- src/gen/a.ts"), ""),
+        ("s1", tool("Bash", command="git restore src/gen/a.ts"), ""), ("s1", tool("Bash", command="cp x src/gen/a.ts"), "deny:Ask the user")]),
     ("bash regex per subcommand, quotes respected", RM, [
         ("s1", tool("Bash", command="echo 'a && rm -rf b'"), ""), ("s1", tool("Bash", command="cd x && rm -rf b"), "deny:No rm -rf")]),
 ]
