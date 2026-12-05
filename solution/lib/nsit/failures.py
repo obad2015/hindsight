@@ -191,6 +191,9 @@ def learn(root: Path, args) -> int:
     if redact.contains_secret(f"{args.bad} {args.good} {args.why}", root_str):
         print("nsit: not learned, it looks like a secret", file=sys.stderr)
         return 1
+    if redact.looks_like_credential(f"{args.bad} {args.good} {args.why}"):
+        print(f"nsit: {redact.CREDENTIAL_REASON}", file=sys.stderr)
+        return 1
     bad, good = (" ".join(value.split()) for value in (args.bad, args.good))
     why = args.why
     matcher = _guard_for(bad, good)

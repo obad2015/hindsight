@@ -30,6 +30,9 @@ def _remember(root, args) -> int:
         "until": {"type": args.until_type, "arg": args.until_arg, "note": ""} if args.until_type else None,
     }
     fields = redact.scrub_obj(raw, root_str)
+    if any(redact.looks_like_credential(fields[key]) for key in ("text", "why")):
+        print(f"nsit: {redact.CREDENTIAL_REASON}", file=sys.stderr)
+        return 1
     if fields != raw:
         print("nsit: secret value removed; stored without it")
     warning = expiry.date_warning(args.until_arg) if args.until_type == "date" else None

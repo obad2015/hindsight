@@ -56,6 +56,13 @@ SECRETS = [
         "openssl enc -passin pass:{}", "zip -P {} a.zip f", "7z a -p{} a.7z", "keytool -storepass {} -k",
     ))),
     ("upper_hex", "id " + HEX.upper() + " end", HEX.upper()),
+    ("gitlab", "gl" + "pat-" + ALNUM, "gl" + "pat-" + ALNUM),
+    ("sendgrid", "SG." + ALNUM[:22] + "." + ALNUM, ALNUM[:22]),
+    *((f"connector_{i}", text.format(LETTERS[:9]), LETTERS[:9]) for i, text in enumerate((
+        "the DSN set to {}", "conn string -> {}", "webhook => {}", "use {} for the database url", "login: {}",
+    ))),
+    ("dashed_chain", "the db pw " + "maple-horse-" + "battery here", "maple-horse-battery"),
+    ("capital_after_pw", "Hey, prod pw " + "Marigold" + "oy.", "Marigoldoy"),
 ]
 
 READABLE = [
@@ -97,6 +104,12 @@ READABLE = [
     "password policy requires symbols",
     "never log the password value",
     "store credentials in vault only",
+    "rotate the api key monthly",
+    "log the pw length, never the value",
+    "the token expires after 1h",
+    "set the log level to debug",
+    "use pnpm for scripts",
+    "the login is broken on Safari",
 ]
 
 
@@ -114,6 +127,14 @@ class RedactTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(redact.scrub(text), text)
                 self.assertFalse(redact.contains_secret(text))
+
+    def test_credential_gate(self):
+        for text in ("login is {}", "token set to {}", "creds => {}", "with {} as our pin", "the key for prod is {}"):
+            with self.subTest(text):
+                self.assertTrue(redact.looks_like_credential(text.format("Lantern" + "pk")))
+        for text in READABLE + ["the DSN lives in env DB_URL", "use 1Password for the creds"]:
+            with self.subTest(text):
+                self.assertFalse(redact.looks_like_credential(text))
 
     def test_env_file_and_environment_values(self):
         with tempfile.TemporaryDirectory() as root:

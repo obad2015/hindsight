@@ -150,6 +150,8 @@ def _pre_tool_use(event: dict, ctx) -> Optional[dict]:
             return None
         if redact.contains_secret(command, str(ctx.root)):
             return deny
+        if argv[1] in ("remember", "learn") and redact.looks_like_credential(command):
+            return {"permissionDecision": "deny", "permissionDecisionReason": redact.CREDENTIAL_REASON}
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice memory CLI"}
     if tool not in scope.FILE_TOOLS or not _guarded(str(scope.file_path(tool_input)), event, ctx):
         return None

@@ -97,6 +97,7 @@ class CaptureTest(unittest.TestCase):
             ("help allowed", "PreToolUse", _bash("nsit expire --help"), "allow"),
             ("wrapped part not allowed", "PreToolUse", _bash("sudo cat a; nsit list"), None),
             ("secret in argv denied", "PreToolUse", _bash(f"nsit remember --text 'token is {TOKEN}'"), "deny"),
+            ("credential remember denied", "PreToolUse", _bash("nsit remember --text 'use " + "kxdy11hd" + " for the DSN'"), "deny"),
             ("secret write denied", "PreToolUse",
              {"tool_name": "Edit", "tool_input": {"file_path": "/x/.claude/rules/a.md", "new_string": TOKEN}}, "deny"),
             ("multiedit edits denied", "PreToolUse",

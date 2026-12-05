@@ -20,6 +20,9 @@ COMMON_WORDS = {
     "required", "deprecated", "optional", "mandatory", "generated", "available", "provided", "included", "rotating",
     "configured", "encrypted", "hardcoded", "somewhere", "elsewhere", "different", "unchanged", "separate", "temporary",
     "documented", "something", "personal", "important", "supposed", "expiring", "disabled", "readonly",
+    "length", "monthly", "weekly", "daily", "hourly", "yearly", "nightly", "strength", "rhythm", "expire", "expires", "admin",
+    "broken", "slow", "down", "wrong", "stale", "default", "unknown", "none", "null", "true", "false", "1password", "keychain",
+    "ssm", "doppler", "sops", "bitwarden",
 }
 WORD_ENDINGS = ("tion", "tions", "ment", "ments", "ness", "able", "ible", "ity", "ance", "ence", "ings", "ized", "ised", "ers")
 LOGIN_NAMES = r"(?:login|user(?:name)?|admin|credentials?|password|account)"
@@ -28,7 +31,13 @@ PLACEHOLDER = re.compile(r"(?i)<[^<>]*>?|\$\{?\w+\}?|\.{3,}|\*{3,}|x{3,}|changem
 CREDENTIAL_NOUNS = (
     r"(?:api|access|secret|private|wi-?fi|deploy|signing|license)[ _-]?keys?|pass(?:words?|wd|phrase|code)|pwd?|credentials?|creds"
 )
-SECRET_NOUN = r"(?<![\w-])(?:" + CREDENTIAL_NOUNS + r"|pass|pin|tokens?|secrets?)(?![\w-])"
+SECRET_NOUN = (
+    r"(?<![\w-])(?:" + CREDENTIAL_NOUNS + r"|pass|pin|tokens?|secrets?|keys?|logins?|dsn|webhook(?:\s+url)?|"
+    r"(?:connection|conn)\s+string|database\s+url)(?![\w-])"
+)
+STRONG_NOUN = re.compile(r"(?i)password|pw|pin|secret|passphrase")
+CONNECTOR = r"(?:\s+(?:is|was|are)\s+|\s*[-=]>\s*|\s*[:=]\s*|\s+set\s+to\s+)"
+CREDENTIAL_REASON = "this looks like it contains a credential value; record only where it lives (e.g. 'in 1Password' or 'env DB_URL')"
 VERB_BEFORE = re.compile(r"(?i)\b(?:must|should|to|will|can|cannot|can['’]t|don['’]t|doesn['’]t|did|didn['’]t|we|they|you|i|always|never)\s+$")
 NOUN_VALUE = r"(" + QUOTED + r"|(?=[^\s\"'`,;]*[A-Za-z0-9])[^\s\"'`,;]+)"
 STOPWORDS = {
@@ -84,7 +93,8 @@ def _letters(match: "re.Match[str]") -> str:
 def _random(value: str) -> bool:
     vowels = sum(letter in "aeiou" for letter in value.lower())
     random = re.search(r"[^aeiou]{5}", value.lower()) or vowels * 5 < len(value) or re.search(r"[a-z][A-Z]", value)
-    return bool(random) and not value.lower().endswith(WORD_ENDINGS)
+    word = value.lower()
+    return bool(random) and not word.endswith(WORD_ENDINGS + ("ly",)) and word not in COMMON_WORDS
 
 
 def _verb(match: "re.Match[str]") -> bool:
@@ -105,7 +115,9 @@ def _noun_value(match: "re.Match[str]") -> str:
     if value[:1] in "\"'":
         return _redact_value(prefix, value)
     core = value.rstrip(".!?:)")
-    if core.lower() in STOPWORDS or core.startswith("[REDACTED") or PLACEHOLDER.fullmatch(core):
+    word = re.fullmatch(r"[a-z]+(?:ed|ing|ly)", core) and not _random(core)
+    location = re.fullmatch(r"[A-Za-z]{1,3}|\d{1,3}|[A-Z][A-Z0-9]*_[A-Z0-9_]*|[~.]?/[\w./-]*|\.[\w.-]+", core)
+    if core.lower() in STOPWORDS | COMMON_WORDS or word or location or core.startswith("[REDACTED") or PLACEHOLDER.fullmatch(core):
         return match.group(0)
     return prefix + R + value[len(core) :]
 
@@ -114,7 +126,8 @@ def _shaped_noun_value(match: "re.Match[str]") -> str:
     value = match.group(2).strip("\"'").rstrip(".!?:)")
     if re.match(r"\s+(?:is|are|was|were)\b", match.string[match.end() :]):
         return match.group(0)
-    shaped = re.fullmatch(r"\d{4,}", value) or re.search(r"[!@#$%^&*+=~|\\<>{}]", value)
+    strong = STRONG_NOUN.fullmatch(match.group(1).strip()) and re.fullmatch(r"[A-Z][a-z]+\w*", value)
+    shaped = re.fullmatch(r"\d{4,}|[a-z]+(?:-[a-z]+){2,}", value) or re.search(r"[!@#$%^&*+=~|\\<>{}]", value) or strong
     if shaped or (len(value) >= 6 and (re.search(r"\d", value) and re.search(r"[A-Za-z]", value) or _random(value))):
         return _noun_value(match)
     return match.group(0)
@@ -124,13 +137,23 @@ def _always(match: "re.Match[str]") -> str:
     return _redact_value(match.group(1), match.group(2))
 
 
+GATE = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"(?i)(" + SECRET_NOUN + r"\s+for\b[^.\n]{0,40}?\s(?:is|=|:)\s*)" + NOUN_VALUE,
+        r"(?i)(" + SECRET_NOUN + CONNECTOR + ")" + NOUN_VALUE,
+        r"(?i)(\b(?:with|use)\s+)" + NOUN_VALUE
+        + r"(?=\s+(?:as|for)\s+(?:(?:the|a|an|my|our|your)\s+)?(?:\w+\s+)?" + SECRET_NOUN + ")",
+    )
+)
 PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], str]]], ...] = tuple(
     (re.compile(pattern), replacement)
     for pattern, replacement in (
         (r"-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY-----|\Z)", R),
         (r"\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@", r"\1" + R + "@"),
         (r"sk-(?:ant-)?[A-Za-z0-9_-]{20,}", R),
-        (r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,})", R),
+        (r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{20,})", R),
+        (r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}", R),
         (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", R),
         (r"\bxox[abprs]-[A-Za-z0-9-]{10,}", R),
         (r"https://hooks\.slack\.com/services/[A-Za-z0-9/]+", R),
@@ -169,10 +192,8 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
         ),
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
         (r"(?<![A-Za-z0-9])(?=[A-F0-9]*[0-9])[A-F0-9]{32,}(?![A-Za-z0-9])", R),
-        (r"(?i)(" + SECRET_NOUN + r"\s+for\b[^.\n]{0,40}?\s(?:is|=|:)\s*)" + NOUN_VALUE, _noun_value),
-        (r"(?i)(" + SECRET_NOUN + r"(?:\s+(?:is|was|are)\s+|\s*[:=]\s*))" + NOUN_VALUE, _noun_value),
+        *((pattern, _noun_value) for pattern in GATE),
         (r"(?i)(" + SECRET_NOUN + r"\s+)" + NOUN_VALUE, _shaped_noun_value),
-        (r"(?i)(\bwith\s+)" + NOUN_VALUE + r"(?=\s+as\s+(?:(?:the|a|an|my|our|your)\s+)?(?:\w+\s+)?" + SECRET_NOUN + ")", _noun_value),
         (r"(?i)(\blogins?\b[\s:=]*(?:is\s+)?[\w.@-]+\s*[/:]\s*)" + NOUN_VALUE, _noun_value),
     )
 )
@@ -241,6 +262,10 @@ def scrub_obj(obj, project_root: Optional[str] = None):
     if isinstance(obj, (list, tuple)):
         return [scrub_obj(value, project_root) for value in obj]
     return obj
+
+
+def looks_like_credential(text: str) -> bool:
+    return any(_noun_value(match) != match.group(0) for pattern in GATE for match in pattern.finditer(text))
 
 
 def contains_secret(text: str, project_root: Optional[str] = None) -> bool:
