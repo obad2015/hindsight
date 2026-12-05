@@ -40,6 +40,8 @@ class StoreTest(unittest.TestCase):
         self.assertEqual([(i["hits"], i["why"]) for i in store.active(self.root)], [(1, "old"), (0, "")])
         self.assertNotEqual(other["id"], first["id"])
         self.assertEqual((self.root / ".claude/nsit/.gitignore").read_text(), "*\n")
+        store.add(self.root, {"text": "use pnpm, never npm", "why": "lockfile"}, replace=True)
+        self.assertEqual(store.active(self.root)[0]["why"], "lockfile")
 
     def test_dedupe_needs_same_polarity_scope_and_until(self):
         until = {"type": "manual", "arg": "", "note": ""}

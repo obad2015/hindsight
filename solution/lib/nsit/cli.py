@@ -46,7 +46,7 @@ def _remember(root, args) -> int:
         print(f"nsit: {error}", file=sys.stderr)
         return 1
     known = {old["id"] for old in store.load(root)["items"]}
-    item = store.add(root, fields)
+    item = store.add(root, fields, replace=bool(args.replace))
     if item is None:
         print("nsit: not remembered, it still looks like a secret", file=sys.stderr)
         return 1

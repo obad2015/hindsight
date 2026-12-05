@@ -150,7 +150,7 @@ def _same(existing: dict, new: dict) -> bool:
     )
 
 
-def add(root: Path, item: dict) -> Optional[dict]:
+def add(root: Path, item: dict, replace: bool = False) -> Optional[dict]:
     with locked(root):
         data = load(root)
         today = date.today().isoformat()
@@ -185,7 +185,7 @@ def add(root: Path, item: dict) -> Optional[dict]:
             if not clipped and _same(existing, new):
                 existing["hits"] += 1
                 existing["when"] = today
-                existing["why"] = existing["why"] or new["why"]
+                existing["why"] = (replace and new["why"]) or existing["why"] or new["why"]
                 save(root, data)
                 return existing
         data["items"].append(new)
