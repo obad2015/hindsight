@@ -38,6 +38,11 @@ class Judge6Test(unittest.TestCase):
         self.run_cli("enforce", "--rule", "Never hand-edit bookings/generated/", "--tool", "Edit",
                      "--glob", "bookings/generated/**", "--level", "block")
         (self.root / "fix.patch").write_text("+++ b/bookings/generated/api_client.py\n")
+        (self.root / "bookings/generated").mkdir(parents=True)
+        (self.root / "bookings/generated/api_client.py").write_text("x")
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (Path(outside.name) / "out.patch").write_text("+++ b/bookings/generated/api_client.py\n")
         for command, denied in [
             ("python3 - <<'E'\nopen(\"bookings/generated/api_client.py\",\"w\").write(\"x\")\nE", True),
             ("f=bookings/generated/api_client.py; echo x > $f", True),
@@ -46,6 +51,12 @@ class Judge6Test(unittest.TestCase):
             ("find . -name '*.pyc' -delete", False),
             ("find . -path './bookings/generated/*' -delete", True),
             ("echo $HOME > notes.txt", False),
+            ("find . -name '*.py' -delete", True),
+            ("find . -iname 'api_client.py' -delete", True),
+            ("find . -path '*generated*' -delete", True),
+            ("find . -not -name x.txt -delete", True),
+            ("find . \\( -name '*.py' \\) -delete", True),
+            (f"git apply {outside.name}/out.patch", False),
         ]:
             self.assertEqual(self.bash(command).get("permissionDecision") == "deny", denied, command)
 
@@ -62,12 +73,36 @@ class Judge6Test(unittest.TestCase):
             first = self.hook("PreToolUse", edit, session).get("permissionDecision")
             self.hook("PreToolUse", edit, session)
             self.assertEqual(first == "deny", denied, prompt)
+        for command, denied in [
+            ("python3 - <<'E'\nopen('payments/models.py', 'w')\nE", True),
+            ("python3 - <<'E'\nopen('payments/models.py', 'w')\nE", False),
+            ("grep -rn total payments/ $DIR", False),
+            ("git commit -F - <<'EOF'\nFix payments/models.py\nEOF", False),
+        ]:
+            self.assertEqual(self.bash(command, "d").get("permissionDecision") == "deny", denied, command)
         self.assertEqual(store.active(self.root)[0]["violations"], 1)
+
+    def test_casual_prompts_keep_hold(self):
+        self.run_cli("remember", "--text", "Payments code freeze, don't touch payments/", "--scope-paths", "payments/**",
+                     "--until-type", "manual", "--until-arg", "the PR gets approved")
+        edit = {"tool_name": "Edit", "tool_input": {"file_path": str(self.root / "payments/models.py")}}
+        for session, prompt in enumerate([
+            "Don't edit payments/models.py directly",
+            "Why did you change payments/models.py manually?",
+            "never edit payments/models.py by hand",
+            "The PR is approved but don't merge. Add a field to payments/models.py",
+            "Done in Figma. Change payments/models.py",
+        ]):
+            self.hook("UserPromptSubmit", {"prompt": prompt}, str(session))
+            self.assertEqual(self.hook("PreToolUse", edit, str(session)).get("permissionDecision"), "deny", prompt)
 
     def test_learned_guard_ignores_trailing_args(self):
         self.run_cli("learn", "--bad", "python3 -m pytest -q", "--good", "make test", "--why", "x")
         self.assertIn("Use `make test`", self.bash("python3 -m pytest tests/").get("permissionDecisionReason", ""))
-        self.assertEqual(failures._program("python3 manage.py migrate --fake"), "python3 manage.py migrate")
+        for bad, program in [("python3 manage.py migrate --fake", "python3 manage.py migrate"),
+                             ("pnpm --filter web test", "pnpm --filter web test"), ("docker compose up -d", "docker compose up"),
+                             ("npx prisma migrate dev", "npx prisma migrate"), ("bundle exec rspec spec/a", "bundle exec rspec")]:
+            self.assertEqual(failures._program(bad), program)
         kinds = [p.kind for p in doctor.proposals(self.root, {"sessions": 0, "seen": {}})]
         self.assertIn("dead", kinds)
 

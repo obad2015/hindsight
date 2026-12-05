@@ -38,6 +38,10 @@ POSITIVE = re.compile(r"(?i)\b(?:run|use|using|with|via|call|execute)\s*$")
 PROHIBITION = re.compile(r"(?i)\b(?:never|not|no|avoid|stop)\b|n['’]t\b")
 CLAUSE_END = re.compile(r"[.!?;,](?:\s|$)")
 OPAQUE = re.compile(r"<<|\$\{?[A-Za-z_]|(?:^|[\s;&|(])(?:(?:python[\d.]*|node|ruby|perl|bash|sh|zsh)\s+(?:-\S+\s+)*?-[ce]?(?:\s|$)|git\s+apply\b|patch\b)")
+HEREDOC = re.compile(r"^(?P<head>[^\n]*?)<<-?\s*(?P<q>['\"]?)(?P<tag>\w+)(?P=q)(?P<rest>[^\n]*)\n(?P<body>.*?)^\s*(?P=tag)\s*$", re.M | re.S)
+CONSUMER = re.compile(r"(?:^|[\s;&|(])(?:python[\d.]*|node|ruby|perl|bash|sh|zsh|tee)(?:\s|$)|\bcat\b.*>")
+FIND_KNOWN = {"-name", "-iname", "-path", "-ipath", "-type", "-maxdepth", "-mindepth", "-size", "-mtime", "-mmin", "-newer",
+              "-empty", "-print", "-delete", "-depth", "-xdev", "-user", "-group", "-perm"}
 Command = Union[str, List[List[str]]]
 
 
@@ -85,7 +89,7 @@ def rel_path(root: Path, cwd: Optional[str], path: str) -> Optional[str]:
 
 
 def _words(command: str) -> List[str]:
-    command = re.sub(r"&>", ">", re.sub(r"\d*>&\d+", " ", command))
+    command = re.sub(r"\\([()])", r"'\\\1'", re.sub(r"&>", ">", re.sub(r"\d*>&\d+", " ", command)))
     lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&()`\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -163,10 +167,12 @@ def write_targets(command: Command) -> List[str]:
         elif name in ("tee", "touch", "mv", "rm"):
             found += args
         elif name == "find" and "-delete" in words:
-            roots = words[1:next((i for i, word in enumerate(words) if word[:1] in "-(!"), len(words))]
-            paths = [words[i + 1] for i, word in enumerate(words[:-1]) if word in ("-path", "-ipath")]
-            filters = paths + [words[i + 1] for i, word in enumerate(words[:-1]) if word in ("-name", "-iname")]
-            found += [os.path.join(root, f) for root in roots for f in filters] + paths if filters else roots
+            start = next((i for i, word in enumerate(words) if word[:1] in "-(!\\"), len(words))
+            roots, tests = words[1:start] or ["."], words[start:]
+            plain = all(word in FIND_KNOWN for word in tests if word[:1] in "-(!\\)")
+            paths = [tests[i + 1].replace("*", "**") for i, word in enumerate(tests[:-1]) if word in ("-path", "-ipath")]
+            names = [os.path.join(root, "**", tests[i + 1]) for i, word in enumerate(tests[:-1]) if word in ("-name", "-iname") for root in roots]
+            found += (paths or names) if plain and (paths or names) else roots
         elif name == "git" and args[:1] == ["clean"]:
             found += args[1:]
         elif name == "git" and args[:1] == ["checkout"]:
@@ -196,13 +202,13 @@ def write_targets(command: Command) -> List[str]:
 def opaque_text(command: str, root: Path, cwd: Optional[str]) -> str:
     if not OPAQUE.search(command):
         return ""
-    texts = [command]
+    texts = [HEREDOC.sub(lambda m: m.group(0) if CONSUMER.search(m["head"] + m["rest"]) else m["head"] + m["rest"], command)]
     for words in command_words(command):
         if words[:1] == ["patch"] or words[:2] == ["git", "apply"]:
             for word in words[1:]:
-                path = Path(cwd or root, word.lstrip("<"))
+                path = Path(cwd or root, word.lstrip("<")).resolve()
                 try:
-                    texts.append(path.read_text(errors="replace")[:1_000_000] if path.is_file() else "")
+                    texts.append(path.read_text(errors="replace")[:1_000_000] if path.is_file() and path.is_relative_to(root.resolve()) else "")
                 except OSError:
                     continue
     return "\n".join(texts)
@@ -210,8 +216,9 @@ def opaque_text(command: str, root: Path, cwd: Optional[str]) -> str:
 
 def opaque_hits(item: dict, command: str, root: Path, cwd: Optional[str]) -> List[str]:
     text = opaque_text(command, root, cwd)
-    literals = {m["match"]: re.split(r"[*?{\[]", m["match"].removeprefix("./"))[0].rstrip("/") for m in guards(item) if m["tool"] != "Bash"}
-    return [glob for glob, literal in literals.items() if text and ("/" in literal or "." in literal) and literal in text]
+    literals = {m["match"]: re.split(r"[*?{\[]", m["match"].removeprefix("./"))[0] for m in guards(item) if m["tool"] != "Bash"}
+    return [glob for glob, literal in literals.items() if text and ("/" in literal or "." in literal)
+            and re.search(rf"(?:^|(?<=[\s'\"`=(:,;<>|&])|(?<=\./)|(?<=\s[ab]/)|(?<={re.escape(str(root))}/)){re.escape(literal)}", text, re.M)]
 
 
 def read_only(command: str) -> bool:

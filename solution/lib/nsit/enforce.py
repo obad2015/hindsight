@@ -22,6 +22,7 @@ LIFT_FILLER = {"what", "said", "about", "that", "this", "with", "you", "your", "
 USER_DONE = "user_said_done"
 USER_OVERRIDE = "user_override"
 OVERRIDE = re.compile(r"(?i)\b(?:by hand|directly|manually|anyway|skip(?:ping)? the|accept the risk|right there|override)\b")
+QUESTION = re.compile(r"(?i)^(?:why|how|what|who|did|was|were)\b")
 ACTION = re.compile(r"(?i)\b(?:edit|change|update|modify|fix|write|patch|add|apply|set|put|replace|delete|remove|run)\b")
 TOUCHED = "rules_touched"
 PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
@@ -68,13 +69,27 @@ def _hits(matcher: dict, root: Path, event: dict, parts: list) -> bool:
     if not wanted & set(scope.FILE_TOOLS):
         return False
     paths = [scope.file_path(tool_input)] if tool in scope.FILE_TOOLS else scope.write_targets(parts) if tool == "Bash" else []
-    for path in filter(None, paths):
+    found = [disk for path in filter(None, paths) for disk in (_on_disk(root, event.get("cwd"), path) if "**" in path else [path])]
+    for path in found:
         rel = scope.rel_path(root, event.get("cwd"), path)
         if rel is not None and scope.glob_match(matcher["match"], rel + "/" * (root / rel).is_dir()):
             return True
     trees = [target for words in parts if words[0] in TREE_WRITERS for target in scope.write_targets([words])] if tool == "Bash" else []
     rels = (scope.rel_path(root, event.get("cwd"), target) for target in trees)
     return any(rel == "." or (rel is not None and scope.covers(matcher["match"], rel)) for rel in rels)
+
+
+def _on_disk(root: Path, cwd: Optional[str], pattern: str) -> list:
+    base = Path(cwd or root, re.split(r"[*?\[]", pattern)[0].rpartition("/")[0] or ".")
+    found = []
+    for count, (folder, dirs, files) in enumerate(os.walk(base)):
+        dirs[:] = [name for name in dirs if name != ".git"] if count < 5000 else []
+        for name in dirs + files:
+            full = os.path.join(folder, name)
+            shown = full if os.path.isabs(pattern) else os.path.relpath(full, cwd or root)
+            if scope.glob_match(pattern, shown):
+                found.append(full)
+    return found
 
 
 def _exempt(item: dict, words: list, root: Path, event: dict, folder: str) -> bool:
@@ -179,14 +194,17 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             return gate
     parts = scope.command_words((event.get("tool_input") or {}).get("command") or "")
     reasons, notes, lifts, broken, attempted = [], [], [], [], []
+    command = (event.get("tool_input") or {}).get("command") or ""
+    opaque = event.get("tool_name") == "Bash" and not scope.read_only(command) and not any(w[:2] == ["git", "commit"] for w in parts)
     allowed = {*ctx.state.get(USER_DONE, []), *ctx.state.get(USER_OVERRIDE, [])}
     for item in ctx.memory["items"]:
         if item["status"] != "active" or (item["id"] in allowed and not _blocking(item)):
             continue
         kept = [part for part, (_, folder) in zip(parts, scope.part_dirs(parts)) if not _exempt(item, part, ctx.root, event, folder)]
         hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, event, kept)]
-        if not hit and event.get("tool_name") == "Bash" and (_blocking(item) or item.get("until") or scope.HOLD.search(item["text"])):
-            hit = scope.opaque_hits(item, (event.get("tool_input") or {}).get("command") or "", ctx.root, event.get("cwd"))
+        hidden = not hit and opaque and bool(_blocking(item) or item.get("until") or scope.HOLD.search(item["text"]))
+        if hidden:
+            hit = scope.opaque_hits(item, command, ctx.root, event.get("cwd"))
         if not hit:
             continue
         specific = max(len(re.sub(r"[*?{}]", "", match)) for match in hit)
@@ -200,7 +218,7 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         elif scope.first_time(ctx.state, item["id"]):
             reasons.append((specific, scope.deny_reason(item)))
             attempted.append(item)
-        else:
+        elif not hidden:
             broken.append(item)
             notes.append(f"never-say-it-twice: this breaks a rule: {render.describe(item)}")
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -226,13 +244,12 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
     sentences = capture.sentences_of(prompt)
     lift = next((sentence for sentence in sentences
                  if (match := LIFT.search(sentence)) and not NEGATION.search(sentence[:match.start()])), "")
-    done = _said(capture.done_sentence(sentences))
     active = [i for i in ctx.memory["items"] if i["status"] == "active"]
     shared = {i["id"]: _shared(i, lift) for i in active} if lift else {}
     ctx.state[USER_LIFT] = {item_id: score for item_id, score in shared.items() if score}
-    ctx.state[USER_DONE] = [i["id"] for i in active if i.get("until") and _done_names(i) & done]
-    override = OVERRIDE.search(prompt) and ACTION.search(prompt) and not capture.CORRECTION.search(prompt)
-    ctx.state[USER_OVERRIDE] = [i["id"] for i in active if override and not _blocking(i) and _named(i, prompt)]
+    ctx.state[USER_DONE] = [i["id"] for i in active if _user_done(i, sentences)]
+    corrected = capture.CORRECTION.search(prompt)
+    ctx.state[USER_OVERRIDE] = [i["id"] for i in active if not corrected and not _blocking(i) and _overrides(i, sentences)]
     if not capture.CORRECTION.search(prompt):
         return None
     guarded = [i for i in ctx.memory["items"] if i["status"] == "active" and scope.guards(i)]
@@ -245,6 +262,23 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
     rules = "\n".join(f"- {render.describe(item)}" for item in targets)
     return {"additionalContext": f"never-say-it-twice: now blocking repeats of:\n{rules}",
             "systemMessage": f"never-say-it-twice: now blocking:\n{rules}"} if targets else None
+
+
+def _user_done(item: dict, sentences: list) -> bool:
+    until = item.get("until") or {}
+    if until.get("type") != "manual":
+        return False
+    arg = set(re.findall(r"[a-z0-9]{3,}", (until.get("arg") or "").lower())) - expiry.FILLER - LIFT_FILLER
+    for sentence in sentences:
+        done = capture.DONE.search(capture.CONDITION_CLAUSE.sub("", sentence))
+        if done and not sentence.endswith("?") and not NEGATION.search(sentence) and arg & (_said(sentence) - _said(done.group(0))):
+            return True
+    return False
+
+
+def _overrides(item: dict, sentences: list) -> bool:
+    return any(OVERRIDE.search(sentence) and ACTION.search(sentence) and not sentence.endswith("?") and not QUESTION.match(sentence)
+               and not scope.PROHIBITION.search(sentence) and _named(item, sentence) for sentence in sentences)
 
 
 def _named(item: dict, prompt: str) -> bool:
