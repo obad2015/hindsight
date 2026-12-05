@@ -80,7 +80,7 @@ CASES = [
         ("s1", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana"), ("s2", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:"),
         ("s3", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana"),
         ("s4", tool("Bash", command="go test ./src/billing/..."), "deny:Ping Dana"),
-        ("s6", tool("Bash", command="cat src/billing/a.ts"), "ctx:Ping Dana"),
+        *[(f"s6{c}", tool("Bash", command=f"{c} src/billing/a.ts"), "ctx:Ping Dana") for c in ("cat", "sed -n 1p", "awk 1", "diff b.ts")],
         ("s5", tool("Bash", command="cd src/billing && echo x >> a.ts"), "deny:Ping Dana")]),
     ("hold guards edits; expire allowed only after done", HOLD, [
         ("s1", tool("Edit", file_path="ROOT/src/notify/a.py"), "deny:Re-run"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
@@ -96,7 +96,9 @@ CASES = [
         ("s1", tool("Bash", command="nsit enforce --item x --tool Edit --match 'src/gen/**'"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item ITEM --tool Edit --level remind --why 'unblocked by review'"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item ITEM --tool Edit --glob 'src/gen/**' --level block"), "allow:adding a guard"),
-        ("s1", prompt("Don't forget the gen rule"), ""), ("s1", tool("Bash", command="nsit relax ITEM"), "deny:only the user"),
+        *[row for text in ("Don't forget the gen rule", "Don't ever drop the gen rule", "do not, under any circumstances, remove the rule",
+                           "I never asked you to remove the gen rule")
+          for row in (("s1", prompt(text), ""), ("s1", tool("Bash", command="nsit relax ITEM"), "deny:only the user"))],
         ("s1", prompt("ok, relax the gen rule"), ""), ("s1", tool("Bash", command="nsit relax ITEM"), ""),
         ("s1", tool("Bash", command="nsit forget ITEM"), "")]),
     ("user lift auto-allows a named non-blocking rule once", HOLD, [

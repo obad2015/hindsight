@@ -22,6 +22,7 @@ PROJECT_SCRIPT = re.compile(
     r"^(?:(?:npm|pnpm|yarn|bun)\s+run(?:-script)?\s+|node\s+(?:\./)?scripts/|\./scripts/|make\s+|python3?\s+-m\s+)"
     r"(?!\S*(?:test|spec|jest|pytest))\S"
 )
+PIPE_TAIL = re.compile(r"(?:\s*(?<!\|)\|(?!\|)\s*[^|;&]+)+$")
 MAKE_ERROR = re.compile(r"\*\*\* \[(?:\S*:\d+: )?([^\]\s]+)\] Error \d")
 ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|.*\berror:|npm ERR!|.*\*\*\* \[.*\] Error \d|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 
@@ -140,7 +141,12 @@ def _on_success(event: dict, ctx) -> Optional[dict]:
     if parts and len(every) > 1 and (CAUSE.search(output) or ERROR_OUTPUT.search(output)) and not ASSERTION.search(output):
         target = MAKE_ERROR.search(output)
         made = [part for part in parts if target and part.split()[0] == "make" and target.group(1) in part.split()]
-        return _record(ctx, [*made, *filter(PROJECT_SCRIPT.match, parts), *parts][0], output, named=True)
+        if made:
+            return _record(ctx, made[0], output, named=True)
+        head = PIPE_TAIL.sub("", command)
+        last = _parts(head)
+        if head != command and last and _runner(last[-1]) and not any(map(_runner, _parts(command[len(head):]))):
+            return _record(ctx, last[-1], output, bool(PROJECT_SCRIPT.match(last[-1])))
     if ctx.state.get("learned") or ctx.state.get("pair"):
         return None
     for failed in reversed([failure for failure in ctx.state.get("failures", []) if failure.get("named", True)]):

@@ -152,14 +152,19 @@ class ExpiryFailTest(unittest.TestCase):
 
     def test_chain_failure_with_exit_zero_pairs(self):
         lint = "src/a.js:1: lint: error: unused import\nmake: *** [Makefile:2: lint] Error 1"
-        for session, command, output, recorded in (("c1", "make lint; cat Makefile; git ls-files", lint, True),
-                                                    ("c2", "make lint | cat", lint, True),
-                                                    ("c3", "make lint; cat Makefile; git ls-files", "lint:\n\tnode lint.js", False)):
+        for session, command, output, bad, paired in (
+                ("c1", "make lint; cat Makefile; git ls-files", lint, "make lint", True),
+                ("c2", "make lint | cat", lint, "make lint", True),
+                ("c3", "make lint; cat Makefile; git ls-files", "lint:\n\tnode lint.js", None, False),
+                ("c4", "npm run build && grep -n 'error:' src/log.ts", "src/log.ts:3: error: x", None, False),
+                ("c5", "npm run lint 2>&1 | tail", "src/a.js:1: error: unused import", "npm run lint", False)):
             with self.subTest(command):
                 event = {"tool_name": "Bash", "tool_input": {"command": command}, "tool_response": {"stdout": output, "stderr": ""}}
-                self.assertEqual("--bad 'make lint'" in self.hook("PostToolUse", event, session), recorded)
-                self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "npm run lint"}}, session)
-                self.assertEqual("`npm run lint` worked" in self.hook("Stop", {"stop_hook_active": False}, session), recorded)
+                out = self.hook("PostToolUse", event, session)
+                self.assertIn(f"--bad '{bad}'" if bad else "", out)
+                self.assertEqual("--bad" in out, bool(bad))
+                self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "pnpm run lint"}}, session)
+                self.assertEqual("`pnpm run lint` worked" in self.hook("Stop", {"stop_hook_active": False}, session), paired)
 
     def test_learn_replace_hint_names_only_the_failing_command(self):
         (self.root / "CLAUDE.md").write_text("- Use npm for scripts.\n- Run tests with `npm test`.\n- Deploy: `node scripts/deploy.js`.\n")

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import glob
 import os
 import re
 import shlex
@@ -15,7 +14,7 @@ REMEMBER = (
     "[--until-type date|branch_merged|path_exists|path_absent|tag_exists|manual --until-arg \"<value>\"] "
     '[--replace "<exact conflicting line>"]'
 )
-ALONE = "Run each nsit command on its own, not chained with ; && or $(...), and single-quote text with backticks."
+ALONE = "Run each nsit command on its own (only `| head`, `| tail` or `| wc` may follow), never chained with ; && or $(...), and single-quote text with backticks."
 STANDING = f"""never-say-it-twice keeps this project's decisions as memory through the `nsit` CLI (on PATH; remember, list, why, learn, enforce are pre-approved).
 - When the user states a decision, convention, preference, a "from now on" rule or the reason behind a habit, it is recorded once with: {REMEMBER}. A lasting convention, ownership, temporary hold or reason said in passing mid-task is recorded too, before the turn ends.
 - A rule for one folder or file type takes --scope-paths and lands in .claude/rules/, not root CLAUDE.md. A temporary rule takes --until-type.
@@ -29,9 +28,7 @@ GUARDED_NAMES = ("claude.md", "claude.local.md", "agents.md")
 GUARDED_DIRS = ("/.claude/rules/", "/.claude/nsit/")
 AUTO_ALLOW = ("remember", "list", "why", "learn", "doctor")
 PLAIN_ARG = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*"|\\')*""")
-CHAIN = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+*?\[\]-]|'[^']*'|"[^"$`\\]*"|;|&&|\|(?!\|))*""")
-DEV_NULL = re.compile(r"(?<=\s)(?:[12]?>\s*/dev/null|2>&1)(?=\s|$|;|&|\|)")
-SECRET_FILE = re.compile(r"(?i)\.env.*|.*\.pem|id_.*|credentials.*")
+PIPE_FILTER = re.compile(r"\s*\|\s*(?:head|tail|wc)(?:\s+(?:-n\s*\d+|-\d+|-[lwc]))*\s*$")
 CREATED = "rules_created"
 OWN_NSIT = Path(__file__).resolve().parents[2] / "bin" / "nsit"
 
@@ -58,58 +55,6 @@ def nsit_argv(command: str) -> Optional[List[str]]:
     except ValueError:
         return None
     return argv if len(argv) >= 2 and argv[0] == "nsit" else None
-
-
-def _in_project(argv: List[str], cwd: str, root: Path) -> bool:
-    if argv[0] == "rg" or (argv[0] == "grep" and any(re.fullmatch(r"-[A-Za-z]*[rRd]\S*|--recursive|--directories\S*", word) for word in argv)):
-        return False
-    for word in argv[1:]:
-        value = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
-        value = value[value.find("/"):] if value.startswith("-") and "/" in value else value
-        if value.startswith("-"):
-            continue
-        if value.startswith("~") or "$" in value:
-            return False
-        path = os.path.join(cwd, value)
-        for found in [path, *glob.glob(path)]:
-            real = Path(os.path.realpath(found))
-            names = re.split(r"[/:]", value) + [real.name]
-            if (real != root and root not in real.parents) or any(SECRET_FILE.fullmatch(name) for name in names):
-                return False
-    return True
-
-
-def _chain_allowed(command: str, cwd: str, root: Path) -> bool:
-    plain = DEV_NULL.sub(" ", command)
-    if not CHAIN.fullmatch(plain):
-        return False
-    lexer = shlex.shlex(plain, posix=False, punctuation_chars=";|&")
-    lexer.whitespace_split = True
-    parts: List[List[str]] = [[]]
-    for token in lexer:
-        if token in (";", "&&", "|"):
-            parts.append([])
-        else:
-            parts[-1].append(token)
-    raws = [" ".join(part) for part in parts]
-    if len(raws) < 2 or not all(raws) or not any(part[0] == "nsit" for part in parts):
-        return False
-    cwd = os.path.realpath(cwd)
-    if root != Path(cwd) and root not in Path(cwd).parents:
-        return False
-    for raw in raws:
-        argv = nsit_argv(raw)
-        if argv is not None:
-            if not (argv[1] in AUTO_ALLOW or scope.read_only(raw)):
-                return False
-            continue
-        try:
-            words = shlex.split(raw)
-        except ValueError:
-            return False
-        if words[0] == "nsit" or scope.command_words(raw) != [words] or not scope.read_only(raw) or not _in_project(words, cwd, root):
-            return False
-    return True
 
 
 def _store_items(ctx) -> List[dict]:
@@ -179,12 +124,9 @@ def _pre_tool_use(event: dict, ctx) -> Optional[dict]:
         command = tool_input.get("command") or ""
         if any(_guarded(target, event, ctx) for target in scope.write_targets(command)) and redact.contains_secret(command, str(ctx.root)):
             return deny
-        argv = nsit_argv(command)
-        if argv is None:
-            allowed = _chain_allowed(command, event.get("cwd") or str(ctx.root), Path(ctx.root).resolve())
-        else:
-            allowed = argv[1] in AUTO_ALLOW or scope.read_only(command)
-        if not allowed or not own_nsit():
+        plain = PIPE_FILTER.sub("", command, count=1)
+        argv = nsit_argv(plain)
+        if argv is None or not (argv[1] in AUTO_ALLOW or scope.read_only(plain)) or not own_nsit():
             return None
         if redact.contains_secret(command, str(ctx.root)):
             return deny

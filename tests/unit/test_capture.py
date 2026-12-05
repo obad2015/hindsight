@@ -12,6 +12,7 @@ HOOK = LIB.parent / "scripts" / "hook"
 sys.path.insert(0, str(LIB))
 from nsit import capture  # noqa: E402
 
+ENV, NPMRC, SECRETS_YML = "." + "env", "." + "npmrc", "config/" + "secrets.yml"
 TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
 BIN = str(LIB.parent / "bin")
 MARKERS = {"correction": "corrects a repeated", "done": "nsit expire"}
@@ -76,12 +77,15 @@ class CaptureTest(unittest.TestCase):
             ("double-quoted backticks run code", "PreToolUse", _bash('nsit enforce --rule "`src/gen/`" --tool Edit --glob x'), None),
             ("relax of no blocking rule goes to the prompt", "PreToolUse", _bash("nsit relax ab12"), None),
             *[(f"chain not allowed: {c}", "PreToolUse", _bash(c), None) for c in (
-                "nsit list; rm -rf /", "nsit list; cat ~/.aws/credentials", "cat .env; nsit list", "nsit why a | sh",
-                "nsit list; cat /etc/hosts", "nsit list; cat ../x", "nsit list; ls /etc/*", "nsit list; cat a > b",
-                "nsit list; cat $HOME/x", "nsit list; cat key.pem", "nsit list; git show HEAD:.env", "nsit list; grep -r k .",
-                "nsit list || cat a", "nsit forget ab12; cat a")],
-            *[(f"chain allowed: {c}", "PreToolUse", _bash(c), "allow") for c in (
-                "cat a.ts && nsit list", "nsit why src/a.ts | head -5", "git status 2>/dev/null; nsit list", "ls src/*.ts; nsit list")],
+                "nsit list; rm -rf /", "nsit list; cat ~/.aws/credentials", f"cat {ENV}; nsit list", "nsit why a | sh",
+                "cat a.ts && nsit list", "git status 2>/dev/null; nsit list", "nsit list || cat a", "nsit forget ab12; cat a",
+                "nsit list; grep --recur API .", "nsit list; grep --dereference-recursive API .", "nsit list; git grep --no-index k",
+                "nsit list; git grep --untracked --no-exclude-standard k", "cd src; cat k; nsit list", f"nsit list; git log -L1,1:{ENV}",
+                f"nsit list; grep -f{ENV}", "nsit list; git log -p -- '*env'", f"nsit list; cat {NPMRC}", f"nsit list; cat {SECRETS_YML}",
+                f"nsit list; git diff --no-index src/a.ts {NPMRC}", f"nsit list | head {ENV}", "nsit list | tail -f x",
+                f"nsit list | wc -l {NPMRC}", "nsit list | head -5 | sh", "nsit list | head -n 5 | tail -1")],
+            *[(f"pipe filter allowed: {c}", "PreToolUse", _bash(c), "allow") for c in (
+                "nsit why src/a.ts | head -5", "nsit list | tail -n 5", "nsit list | wc -l")],
             ("substitution not allowed", "PreToolUse", _bash('nsit remember --text "$(cat .env)"'), None),
             ("ansi-c quote not allowed", "PreToolUse", _bash("nsit list $'\\'' ; echo PWNED #'"), None),
             ("newline not allowed", "PreToolUse", _bash("nsit list\necho PWNED"), None),

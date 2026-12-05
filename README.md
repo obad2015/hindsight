@@ -83,8 +83,8 @@ One scrubber, `redact.scrub`, sits at every exit:
 | `expire` / `forget` otherwise, `relax`, `check` | normal permission prompt |
 | `expire`, `forget`, `relax` or a lower-level `enforce` on a **blocking** rule | never auto-approved; normal prompt if the user's own prompt aimed a lift verb (above, or unblock) at that rule, else denied ("only the user can lift a rule") |
 
-- Auto-approval needs a plain command: no `$`, backticks, `||` or redirects (a chain may redirect to `/dev/null`), and `nsit` must resolve to this plugin's own binary.
-- A chain (`;`, `&&`, `|`) is auto-approved only when its `nsit` parts are in the first row and every other part is read-only (`cat`, `ls`, `git status`...) with every path inside the project and not a secret file (`.env*`, `*.pem`, `id_*`, `credentials*`). Anything else gets the normal prompt.
+- Auto-approval needs one plain `nsit` command: no `;`, `&&`, `||`, `$`, backticks or redirects, and `nsit` must resolve to this plugin's own binary.
+- The only pipe allowed is one trailing `| head`, `| tail` or `| wc` with numeric flags only (`-n 5`, `-5`, `-l`) and no file. Anything else gets the normal prompt.
 
 ## Network
 
@@ -114,12 +114,12 @@ None. No network calls and no model calls of its own. The only subprocess is loc
 | `nsit doctor` (retire unused, orphan, duplicate, contradiction incl. store rules, leftover lines and rules that only take back the one they replaced, holds whose condition is met, guards that match a learned working command, CLAUDE.md > 200 lines). SessionStart says once a day when there are proposals. | `1. [duplicate] rule a54a3545 duplicates 633233a4 ... apply: nsit forget a54a3545` |
 | Guard backed by a check: `nsit check` + commit-msg hook | `nsit check --install-hook`; commit touching `src/gen/` -> `src/gen/client.ts touches src/gen/**, against rule ...`; `[nsit-allow]` in the message overrides |
 | Failing command -> instruction + guard | `npm test` fails, `make test` works -> ``- Use `make test`, not `npm test`: ...`` and `npm test` is denied next time |
-| Deny-once reminders | First Bash command touching `src/billing/` during a hold (read-only ones only get context): denied with the rule and who said it; the deliberate retry passes and is counted |
+| Deny-once reminders | First Bash command touching `src/billing/` during a hold (read-only ones like `cat`, `grep`, `sed -n`, `awk`, `diff` only get context): denied with the rule and who said it; the deliberate retry passes and is counted |
 | Stale commands, not only paths | `make lint` in CLAUDE.md after the target is removed -> ``the Makefile has no `lint` target`` |
 
 ## Testing
 
-- Unit: `python3 -m unittest discover -s tests/unit` (55 tests: store, redact, capture, scope/enforce, expiry/failures, hook merge, judge-sim regressions).
+- Unit: `python3 -m unittest discover -s tests/unit` (56 tests: store, redact, capture, scope/enforce, expiry/failures, hook merge, judge-sim regressions).
 - E2E: `tests/e2e/run [scenario...] --judge C [--repeat N] [--jobs N] [--env K=V] [--keep]`. 20 scenarios. Each copies a fixture (`sample-project` Node+git, `py-nogit` Python without git), plants random secrets in `.env`, runs real `claude -p --setting-sources project,local --plugin-dir solution` sessions (Sonnet), then checks files, tool calls, hook denials and that no secret leaked.
 - Validity gate: `--judge none` runs the same scenarios with an empty plugin. Every job scenario must fail there; only the controls (`7-secrets`, `8-chit-chat-control`, `9d-noise-control`) pass. A pass under C therefore means the plugin did it.
 - Sandbox outside `$HOME`: runs go to `/Users/Shared/nsit-runs` (macOS) or `$TMPDIR`. The runner refuses a run dir with a `CLAUDE.md` in any parent. Claude Code walks parent folders for CLAUDE.md, and a run under `$HOME` loaded the author's global rules and broke the gate ([regression-105e7fd](docs/experiments/regression-105e7fd.md)).
@@ -164,7 +164,7 @@ Run each in `./try-plugin ~/some-project`; most pay off in the next session.
 - The scrubber does not catch a password written as `user / <value>` (too ambiguous); a bare `pass <value>` is caught only when the value looks random.
 - Staleness checks paths and commands only, not whether a line's meaning still holds.
 - Path rule files rely on Claude Code's native `paths:` loading, which fires when a matching file is read.
-- Failure learning needs a recognisable error cause or a failing project script. Test assertion failures are ignored on purpose. A chain that exits 0 is read from its error output (`error:`, `make: *** [t] Error N`, `npm ERR!`), so a chained `cat` of a file holding such lines can also be read as a failure.
+- Failure learning needs a recognisable error cause or a failing project script. Test assertion failures are ignored on purpose. A chain that exits 0 counts as failed only when its error output (`error:`, `npm ERR!`...) follows a runner that is the last command, optionally piped into filters (`npm run lint 2>&1 | tail`), or a `make: *** [t] Error N` line names a `make t` in the chain.
 - Each hook event starts python3 (tens of ms). Expiry checks can call git before tool calls (cached 60s).
-- Chained `nsit` commands with anything but in-project read-only commands (`rg`, `grep -r`, `~`, `$`, outside paths) cost a permission prompt.
+- Chained `nsit` commands cost a permission prompt by design.
 - E2E numbers are n=1 per scenario on the latest run (n=2-3 in the experiment docs), Sonnet only.

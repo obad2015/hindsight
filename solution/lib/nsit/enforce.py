@@ -11,8 +11,9 @@ from typing import Optional
 
 from nsit import capture, expiry, grammar, redact, render, scope, store
 
-LIFT = re.compile(r"(?i)(?<!n't )(?<!n’t )(?<!\bnot )(?<!\bnever )(?<!\bdont )\b(?:forget|drop|remove|retract|relax|lift|unblock|scrap)\b"
+LIFT = re.compile(r"(?i)\b(?:forget|drop|remove|retract|relax|lift|unblock|scrap)\b"
                   r"(?:\W+\w+){0,6}?\W+(?:rules?|what\s+i\s+said|about)\b")
+NEGATION = re.compile(r"(?i)n['’]t\b|\b(?:not|never|dont)\b")
 USER_LIFT = "user_asked_lift"
 LIFT_FILLER = {"what", "said", "about", "that", "this", "with", "you", "your", "the", "and", "for", "rule", "rules", "use",
                "always", "never", "not", "don", "please", "forget", "relax", "lift", "remove", "allow", "when", "from",
@@ -188,7 +189,8 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
 def _on_prompt(event: dict, ctx) -> Optional[dict]:
     prompt = event.get("prompt") or ""
     sentences = capture.sentences_of(prompt)
-    lift = next((sentence for sentence in sentences if LIFT.search(sentence)), "")
+    lift = next((sentence for sentence in sentences
+                 if (match := LIFT.search(sentence)) and not NEGATION.search(sentence[:match.start()])), "")
     for key, said in ((USER_LIFT, lift), (USER_DONE, capture.done_sentence(sentences))):
         if said:
             ctx.state[key] = said
