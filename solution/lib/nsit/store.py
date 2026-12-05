@@ -33,14 +33,16 @@ def project_root(cwd: str) -> Path:
     return start
 
 
-def who(root: Path) -> str:
+def git(root: Path, *args: str, timeout: float = 2, stdin: Optional[str] = None) -> Optional[str]:
     try:
-        name = subprocess.run(
-            ["git", "-C", str(root), "config", "user.name"], capture_output=True, text=True, timeout=3
-        ).stdout.strip()
+        done = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
-        name = ""
-    return name or os.environ.get("USER") or "user"
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def who(root: Path) -> str:
+    return (git(root, "config", "user.name") or "").strip() or os.environ.get("USER") or "user"
 
 
 def nsit_dir(root: Path) -> Path:
@@ -84,14 +86,14 @@ def locked(root: Path) -> Iterator[None]:
             fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
-def _read_json(path: Path, default: dict) -> dict:
+def read_json(path: Path, default: dict) -> dict:
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return default
 
 
-def _write_json(path: Path, data: dict) -> None:
+def write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     with os.fdopen(fd, "w") as handle:
@@ -100,7 +102,7 @@ def _write_json(path: Path, data: dict) -> None:
 
 
 def load(root: Path) -> dict:
-    return _read_json(root / ".claude" / "nsit" / "memory.json", {"version": 1, "items": []})
+    return read_json(root / ".claude" / "nsit" / "memory.json", {"version": 1, "items": []})
 
 
 def save(root: Path, data: dict) -> None:
@@ -110,7 +112,7 @@ def save(root: Path, data: dict) -> None:
         log(root, "dropped memory item: secret")
     data["items"] = kept
     with locked(root):
-        _write_json(nsit_dir(root) / "memory.json", data)
+        write_json(nsit_dir(root) / "memory.json", data)
 
 
 def clip(text: str) -> str:
@@ -119,24 +121,24 @@ def clip(text: str) -> str:
     return text[: TEXT_MAX - 3].rsplit(" ", 1)[0].rstrip(" ,;:.") + "..."
 
 
-def _tokens(text: str) -> set:
+def tokens(text: str) -> set:
     return set(re.findall(r"[a-z0-9_./-]+", text.lower()))
 
 
-def _similar(a: str, b: str) -> bool:
-    ta, tb = _tokens(a), _tokens(b)
+def similar(a: str, b: str) -> bool:
+    ta, tb = tokens(a), tokens(b)
     return bool(ta | tb) and len(ta & tb) / len(ta | tb) >= JACCARD_SAME
 
 
-def _polarity(text: str) -> set:
+def polarity(text: str) -> set:
     return {re.sub(r"do not|dont", "don't", word.lower()) for word in NEGATION.findall(text)}
 
 
 def _same(existing: dict, new: dict) -> bool:
     return (
         existing["status"] == "active"
-        and _similar(existing["text"], new["text"])
-        and _polarity(existing["text"]) == _polarity(new["text"])
+        and similar(existing["text"], new["text"])
+        and polarity(existing["text"]) == polarity(new["text"])
         and existing["scope"] == new["scope"]
         and existing["until"] == new["until"]
     )
@@ -204,13 +206,13 @@ def discard(root: Path, item_id: str) -> None:
 
 
 def supersede(root: Path, file: str, line: str, new_id: str) -> None:
-    for old in list(root):
+    for old in active(root):
         if old["id"] != new_id and (old.get("file"), old.get("line")) == (file, line):
             update(root, old["id"], status="superseded", superseded_by=new_id)
 
 
-def list(root: Path, status: Optional[str] = "active") -> List[dict]:  # noqa: A001
-    return [item for item in load(root)["items"] if status is None or item["status"] == status]
+def active(root: Path) -> List[dict]:
+    return [item for item in load(root)["items"] if item["status"] == "active"]
 
 
 def _state_path(root: Path, session_id: str) -> Path:
@@ -221,7 +223,7 @@ def _state_path(root: Path, session_id: str) -> Path:
 def session_state(root: Path, session_id: str) -> Iterator[dict]:
     with locked(root):
         path = _state_path(root, session_id)
-        state = _read_json(path, {})
+        state = read_json(path, {})
         before = json.dumps(state, sort_keys=True)
         yield state
         if json.dumps(state, sort_keys=True) != before:
@@ -229,7 +231,7 @@ def session_state(root: Path, session_id: str) -> Iterator[dict]:
             kept = {key: value for key, value in clean.items() if redact.scrub_obj(value, str(root)) == value}
             if len(kept) < len(clean):
                 log(root, "dropped session state: secret")
-            _write_json(path, kept)
+            write_json(path, kept)
 
 
 def delete_state(root: Path, session_id: str) -> None:

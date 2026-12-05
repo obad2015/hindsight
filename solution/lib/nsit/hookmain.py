@@ -25,10 +25,6 @@ class Ctx:
     state: dict
 
     @functools.cached_property
-    def who(self) -> str:
-        return store.who(self.root)
-
-    @functools.cached_property
     def memory(self) -> dict:
         return store.load(self.root)
 

@@ -37,7 +37,7 @@ class StoreTest(unittest.TestCase):
         again = store.add(self.root, {"text": "never npm, use pnpm", "why": "workspaces break"})
         other = store.add(self.root, {"text": "money in billing is integer cents"})
         self.assertEqual(again["id"], first["id"])
-        self.assertEqual([(i["hits"], i["why"]) for i in store.list(self.root)], [(1, "workspaces break"), (0, "")])
+        self.assertEqual([(i["hits"], i["why"]) for i in store.active(self.root)], [(1, "workspaces break"), (0, "")])
         self.assertNotEqual(other["id"], first["id"])
         self.assertEqual((self.root / ".claude/nsit/.gitignore").read_text(), "*\n")
 
@@ -69,7 +69,7 @@ class StoreTest(unittest.TestCase):
             for n in range(8)
         ]
         self.assertEqual([p.wait(timeout=30) for p in procs], [0] * 8)
-        self.assertEqual(len(store.list(self.root)), 8)
+        self.assertEqual(len(store.active(self.root)), 8)
 
     def test_every_hook_exits_zero_and_child_is_silent(self):
         event = json.dumps({"cwd": str(self.root), "session_id": "abc", "prompt": "hi"})
@@ -92,7 +92,7 @@ class StoreTest(unittest.TestCase):
         self.assertRegex(claude_md, r"^# Project\n- Use pnpm: workspaces \(ana, \d{4}-\d\d-\d\d\)\n$")
         [rule] = [path.read_text() for path in (self.root / ".claude/rules").glob("nsit-money-is-integer-cents-*.md")]
         self.assertIn('paths:\n  - "src/billing/**"\n  - "lib/money/**"\n', rule)
-        items = {i["text"]: i for i in store.list(self.root)}
+        items = {i["text"]: i for i in store.active(self.root)}
         self.assertEqual(items["Leave checkout alone"]["target"], "store_only")
         self.assertEqual(_run(nsit + ["forget", items["Use pnpm"]["id"]], self.root).returncode, 0)
         self.assertEqual((self.root / "CLAUDE.md").read_text(), "# Project\n")
@@ -117,11 +117,11 @@ class StoreTest(unittest.TestCase):
         _run(nsit + ["remember", "--text", "Use yarn.", "--why", "lockfile"], self.root)
         self.assertIn("- Use yarn: lockfile (", (self.root / "CLAUDE.md").read_text())
         missing = _run(nsit + ["remember", "--text", "Use bun", "--replace", "Use deno"], self.root)
-        self.assertEqual((missing.returncode, len(store.list(self.root))), (1, 1))
+        self.assertEqual((missing.returncode, len(store.active(self.root))), (1, 1))
         out = _run(nsit + ["remember", "--text", "Use pnpm", "--why", "token is " + TOKEN, "--replace", "* Use yarn"],
                    self.root)
         self.assertIn("secret value removed", out.stdout)
-        old, new = store.list(self.root, None)
+        old, new = store.load(self.root)["items"]
         self.assertEqual((old["status"], old["superseded_by"]), ("superseded", new["id"]))
         self.assertEqual(_run(nsit + ["expire", new["id"]], self.root).returncode, 0)
         claude_md = (self.root / "CLAUDE.md").read_text()
@@ -152,12 +152,12 @@ class StoreTest(unittest.TestCase):
     def test_rule_file_per_item_follows_rescope(self):
         self.cli("remember", "--text", "Use CSS modules", "--scope-paths", "web/**", "--scope-paths", "{app,lib}/**")
         self.cli("remember", "--text", "Use CSS modules in pages", "--scope-paths", "pages/**")
-        first = store.list(self.root)[0]
+        first = store.active(self.root)[0]
         self.assertEqual(first["scope"]["paths"], ["web/**", "{app,lib}/**"])
         self.cli("remember", "--text", "Use CSS modules", "--scope-paths", "src/**", "--replace", first["line"])
         headers = sorted(path.read_text().split("---")[1] for path in (self.root / ".claude/rules").glob("nsit-use-css-modules-*.md"))
         self.assertEqual(headers, ['\npaths:\n  - "pages/**"\n', '\npaths:\n  - "src/**"\n'])
-        self.assertEqual(store.list(self.root, None)[0]["status"], "superseded")
+        self.assertEqual(store.load(self.root)["items"][0]["status"], "superseded")
 
     def test_replace_supersedes_the_item_behind_the_line(self):
         rows = [
@@ -171,7 +171,7 @@ class StoreTest(unittest.TestCase):
                 self.setUp()
                 (self.root / "CLAUDE.md").write_text(claude_md)
                 self.assertEqual((self.cli(*first), self.cli(*second)), (0, 0))
-                old, new = store.list(self.root, None)
+                old, new = store.load(self.root)["items"]
                 self.assertEqual((old["status"], old["superseded_by"]), ("superseded", new["id"]))
 
     def test_non_utf8_crlf_kept_and_failed_render_rolls_back(self):
@@ -182,7 +182,7 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(doctor.run(self.root), 0)
         with mock.patch.object(render, "place", side_effect=OSError("read-only")):
             self.assertEqual(self.cli("remember", "--text", "Money is cents"), 1)
-        self.assertEqual([i["text"] for i in store.list(self.root)], ["Use pnpm"])
+        self.assertEqual([i["text"] for i in store.active(self.root)], ["Use pnpm"])
 
 
 if __name__ == "__main__":

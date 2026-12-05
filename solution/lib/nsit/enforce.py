@@ -9,13 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from nsit import redact, render, scope, store
+from nsit import capture, expiry, grammar, redact, render, scope, store
 
-PROHIBIT = re.compile(r"(?i)\b(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)")
-SURE_PATH = re.compile(
-    PROHIBIT.pattern + r"\s+(?:(?:the|any|anything|files?|in|under)\s+)*`?"
-    r"(?P<path>[\w.*?-]*/[\w.*?/-]*|(?!(?:e\.g|i\.e)\b)[\w*?-]+\.[A-Za-z*?][\w*?]*)"
-)
 LIFT = re.compile(r"(?i)\b(?:relax|lift|unblock|allow|forget|remove the rule)")
 USER_LIFT = "user_asked_lift"
 USER_DONE = "user_said_done"
@@ -33,7 +28,7 @@ def _every_file(pattern: str) -> Optional[str]:
 
 
 def suggest_matcher(text: str) -> Optional[dict]:
-    found = SURE_PATH.search(text)
+    found = scope.SURE_PATH.search(text)
     return {"tool": "Edit", "match": found.group("path").rstrip("."), "level": "remind"} if found else None
 
 
@@ -59,11 +54,9 @@ def _blocking(item: dict) -> bool:
 
 
 def _parse(argv: list):
-    from nsit import cli
-
     try:
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            return cli._parser().parse_args(argv)
+            return grammar.parser().parse_args(argv)
     except SystemExit:
         return None
 
@@ -88,23 +81,19 @@ def _lift_attempt(command: str, items: list) -> bool:
 
 
 def _done_names(item: dict) -> set:
-    from nsit import expiry
-
     paths = " ".join(re.sub(r"[*?].*", "", glob) for glob in item["scope"].get("paths", []))
     words = set(re.findall(r"[a-z0-9]{3,}", f"{(item.get('until') or {}).get('arg') or ''} {paths}".lower()))
     return words - expiry.FILLER - {"src", "lib", "app"}
 
 
 def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
-    from nsit import capture
-
     command = (event.get("tool_input") or {}).get("command") or ""
     active = [i for i in ctx.memory["items"] if i["status"] == "active"]
     lift = _lift_attempt(command, active)
     if lift and not ctx.state.get(USER_LIFT):
         return {"permissionDecision": "deny", "permissionDecisionReason": "never-say-it-twice: only the user can lift a rule."}
     argv = shlex.split(command) if LITERAL_ARGS.fullmatch(command) else []
-    if argv[:1] != ["nsit"] or not capture._own_nsit() or redact.contains_secret(command, str(ctx.root)):
+    if argv[:1] != ["nsit"] or not capture.own_nsit() or redact.contains_secret(command, str(ctx.root)):
         return None
     if argv[1:2] == ["enforce"] and not lift:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: adding a guard"}
@@ -125,13 +114,15 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             return gate
     reasons, notes, lifts, broken, attempted = [], [], [], [], []
     for item in ctx.memory["items"]:
+        if item["status"] != "active":
+            continue
         hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, event)]
-        if item["status"] != "active" or not hit:
+        if not hit:
             continue
         specific = max(len(re.sub(r"[*?{}]", "", match)) for match in hit)
         breaks = item.get("violations", 0)
         if _blocking(item):
-            reasons.append((specific, f"never-say-it-twice: {scope.describe(item)}. Blocked: do it the way the rule says instead."))
+            reasons.append((specific, f"never-say-it-twice: {render.describe(item)}. Blocked: do it the way the rule says instead."))
             lifts.append(
                 f"never-say-it-twice blocked {event.get('tool_name')} by rule {item['id']} ({item['text']}), "
                 f"broken {breaks} times before. To lift it, ask Claude to relax rule {item['id']}."
@@ -141,7 +132,7 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             attempted.append(item)
         else:
             broken.append(item)
-            notes.append(f"never-say-it-twice: this breaks a rule: {scope.describe(item)}")
+            notes.append(f"never-say-it-twice: this breaks a rule: {render.describe(item)}")
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     touched = ctx.state.setdefault(TOUCHED, [])
     touched += [item["id"] for item in [*attempted, *broken] if item["id"] not in touched]
@@ -149,10 +140,9 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         store.update(ctx.root, item["id"], last_attempt=now)
     if reasons:
         lift = {"systemMessage": "\n".join(lifts)} if lifts else {}
-        shown = [reason for _, reason in sorted(reasons, key=lambda pair: -pair[0])[:scope.DENY_SHOWN]]
-        target = scope.file_path(event.get("tool_input") or {}) or "<path>"
-        shown += [f"+{len(reasons) - scope.DENY_SHOWN} more (nsit why {target})"] * (len(reasons) > scope.DENY_SHOWN)
-        return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(shown), **lift}
+        ranked = [reason for _, reason in sorted(reasons, key=lambda pair: -pair[0])]
+        reason = scope.deny_text(ranked, scope.file_path(event.get("tool_input") or {}) or "<path>")
+        return {"permissionDecision": "deny", "permissionDecisionReason": reason, **lift}
     for item in broken:
         breaks = item.get("violations", 0) + 1
         store.update(ctx.root, item["id"], violations=breaks, last_break=now)
@@ -162,8 +152,6 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
 
 
 def _on_prompt(event: dict, ctx) -> Optional[dict]:
-    from nsit import capture
-
     prompt = event.get("prompt") or ""
     for key, said in ((USER_LIFT, bool(LIFT.search(prompt))), (USER_DONE, capture.done_sentence(capture.sentences_of(prompt)))):
         if said:
@@ -179,7 +167,7 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
     for item in targets:
         store.update(ctx.root, item["id"], enforce=[{**m, "level": "block"} for m in scope.guards(item)],
                      violations=item.get("violations", 0) + 1)
-    rules = "\n".join(f"- {scope.describe(item)}" for item in targets)
+    rules = "\n".join(f"- {render.describe(item)}" for item in targets)
     return {"additionalContext": f"never-say-it-twice: now blocking repeats of:\n{rules}",
             "systemMessage": f"never-say-it-twice: now blocking:\n{rules}"} if targets else None
 
@@ -198,19 +186,15 @@ def _named(item: dict, prompt: str) -> bool:
     return False
 
 
-def _bare(line: str) -> str:
-    return render.MANAGED_SUFFIX.sub("", render.BULLET.sub("", line.strip()).strip()).strip()
-
-
 def _claude_md_line(root: Path, rule: str) -> Optional[str]:
-    rule = _bare(rule).lower()
+    rule = render.bare(rule).lower()
     lines = render.read_lines(root / "CLAUDE.md")
-    return next((line for line in lines if _bare(line) and rule in _bare(line).lower()), None)
+    return next((line for line in lines if render.bare(line) and rule in render.bare(line).lower()), None)
 
 
 def _existing(root: Path, text: str) -> Optional[dict]:
     wanted = text.rstrip(".").lower()
-    for item in store.list(root):
+    for item in store.active(root):
         known = item["text"].rstrip(".").lower()
         if wanted == known or wanted.startswith(known + ":"):
             return item
@@ -254,7 +238,7 @@ def cli_enforce(root: Path, args) -> int:
     matchers += [{"tool": "Bash", "match": regex, "level": args.level}] if regex and "Bash" in tools else []
     with store.locked(root):
         line = _claude_md_line(root, args.rule) if not args.item else None
-        text = _bare(line or args.rule) if not args.item else ""
+        text = render.bare(line or args.rule) if not args.item else ""
         args.item = args.item or (_existing(root, text) or {}).get("id")
         if not args.item:
             rule = {"text": text, "who": store.who(root), "kind": "rule", "source": "claude_md",
@@ -263,7 +247,7 @@ def cli_enforce(root: Path, args) -> int:
             if added is None:
                 return _usage_error("not enforced, the rule text looks like a secret")
             args.item = added["id"]
-        item = next((i for i in store.list(root) if i["id"] == args.item), None)
+        item = next((i for i in store.active(root) if i["id"] == args.item), None)
         if item is None:
             return _usage_error(f"no item {args.item}")
         replaced = {(m["tool"], m["match"]) for m in matchers}

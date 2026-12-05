@@ -142,7 +142,7 @@ class ScopeEnforceTest(unittest.TestCase):
         store.update(self.root, item["id"], violations=4)
         with contextlib.redirect_stdout(io.StringIO()):
             enforce.relax(self.root, item["id"])
-        self.assertEqual((store.list(self.root)[0]["violations"], store.list(self.root)[0]["enforce"][1]["level"]), (0, "remind"))
+        self.assertEqual((store.active(self.root)[0]["violations"], store.active(self.root)[0]["enforce"][1]["level"]), (0, "remind"))
         (self.root / ".claude/rules").mkdir(parents=True)
         (self.root / ".claude/rules/gen.md").write_text('---\npaths:\n  - "src/gen/**"\n---\n- Regenerate\n')
         (self.root / ".claude/rules/web.md").write_text("---\npaths: web/**\n---\n- CSS modules\n")
@@ -165,16 +165,16 @@ class ScopeEnforceTest(unittest.TestCase):
         self.assertEqual(self.run_cli(*rule, "--tool", "Edit|Bash", "--match", "x")[0], 1)
         self.assertEqual(self.run_cli(*rule, "--tool", "Edit", "--match", str(self.root / "src/gen/**"))[0], 0)
         self.assertEqual(self.run_cli(*rule, "--tool", "Edit", "--match", "src/gen/**", "--level", "block")[0], 0)
-        [item] = store.list(self.root)
+        [item] = store.active(self.root)
         self.assertEqual((item["text"], item["enforce"]),
                          ("Never edit files in `src/gen/` by hand.", [{"tool": "Edit", "match": "src/gen/**", "level": "block"}]))
         self.run_cli("enforce", "--item", item["id"], "--tool", "Write|Bash", "--glob", "src/gen/**", "--regex", "^make")
-        self.assertEqual([(m["match"], m["level"]) for m in store.list(self.root)[0]["enforce"]], [("src/gen/**", "remind"), ("^make", "remind")])
+        self.assertEqual([(m["match"], m["level"]) for m in store.active(self.root)[0]["enforce"]], [("src/gen/**", "remind"), ("^make", "remind")])
         with mock.patch.object(store, "add", return_value=None):
             self.assertEqual(self.run_cli("enforce", "--rule", "new", "--tool", "Bash", "--regex", "x")[0], 1)
         self.run_cli("remember", "--text", "Do not modify the DB schema without a migration in db/migrations/")
         _, out = self.run_cli("remember", "--text", "Never hand-edit `web/legacy/` files")
-        self.assertEqual([i["enforce"] for i in store.list(self.root)[1:]],
+        self.assertEqual([i["enforce"] for i in store.active(self.root)[1:]],
                          [None, [{"tool": "Edit", "match": "web/legacy/", "level": "remind"}]])
         self.assertIn("guarding edits to web/legacy/", out)
 

@@ -95,13 +95,13 @@ def _learn_command(root: Path, bad: str, good: str) -> str:
 
 
 def _record(ctx, command: str, error: str, script: bool = False) -> Optional[dict]:
-    failures = ctx.state.setdefault("failures", [])
+    seen = ctx.state.setdefault("failures", [])
     named = _learnable(error)
     script_error = script and bool(_first_error_line(error)) and not ASSERTION.search(error)
-    if "--exit-code" in command.split() or not (named or script_error) or any(failure["cmd"] == command for failure in failures):
+    if "--exit-code" in command.split() or not (named or script_error) or any(failure["cmd"] == command for failure in seen):
         return None
-    failures.append({"cmd": command, "error": redact.scrub(_first_error_line(error), str(ctx.root)), "named": named})
-    del failures[:-10]
+    seen.append({"cmd": command, "error": redact.scrub(_first_error_line(error), str(ctx.root)), "named": named})
+    del seen[:-10]
     return {"additionalContext": (
         "never-say-it-twice: this command failed. Once you find the working way, record it: "
         f"{_learn_command(ctx.root, command, '<working command>')}."
@@ -167,7 +167,7 @@ def learn(root: Path, args) -> int:
         except LookupError as error:
             print(f"nsit: {error}", file=sys.stderr)
             return 1
-        known = {old["id"] for old in store.list(root, None)}
+        known = {old["id"] for old in store.load(root)["items"]}
         item = store.add(root, {"text": f"Use `{good}`, not `{bad}`", "why": why, "who": store.who(root),
                                 "kind": "lesson", "enforce": [matcher]})
         if item is None:

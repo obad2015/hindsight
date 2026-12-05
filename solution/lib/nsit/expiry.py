@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import subprocess
 import time
 from datetime import date
 from pathlib import Path
@@ -22,19 +21,11 @@ def date_warning(arg: str) -> Optional[str]:
     return f"until date {arg} is already past, so it expires at the next session start" if until <= date.today() else None
 
 
-def _git(root: Path, *args: str) -> Optional[str]:
-    try:
-        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=2)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
 def _default_branch(root: Path) -> Optional[str]:
-    head = (_git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "").strip()
+    head = (store.git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "").strip()
     if head:
         return head.split("/", 1)[-1]
-    return next((name for name in ("main", "master") if _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}")), None)
+    return next((name for name in ("main", "master") if store.git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}")), None)
 
 
 def _resolve_branch(branches: List[str], wanted: str) -> Optional[str]:
@@ -46,22 +37,22 @@ def _resolve_branch(branches: List[str], wanted: str) -> Optional[str]:
 
 
 def branch_status(root: Path, wanted: str, branch_only: bool, since: str) -> Optional[dict]:
-    if _git(root, "rev-parse", "--git-dir") is None:
+    if store.git(root, "rev-parse", "--git-dir") is None:
         return None
     default = _default_branch(root)
     if not default:
         return {}
-    branches = (_git(root, "branch", "--format=%(refname:short)") or "").split()
+    branches = (store.git(root, "branch", "--format=%(refname:short)") or "").split()
     branch = _resolve_branch(branches, wanted)
     if branch and branch != default:
-        merged = (_git(root, "branch", "--merged", default, "--format=%(refname:short)") or "").split()
-        tip = (_git(root, "rev-parse", f"refs/heads/{branch}") or "").strip()
-        mainline = (_git(root, "rev-list", "--first-parent", "-n", "2000", default) or "").split()
+        merged = (store.git(root, "branch", "--merged", default, "--format=%(refname:short)") or "").split()
+        tip = (store.git(root, "rev-parse", f"refs/heads/{branch}") or "").strip()
+        mainline = (store.git(root, "rev-list", "--first-parent", "-n", "2000", default) or "").split()
         return {"name": f"branch {branch}", "default": default, "tip": tip, "merged": branch in merged,
                 "via_merge": tip not in mainline}
     words = [word for word in re.findall(r"[a-z0-9]+", wanted.lower()) if word not in FILLER]
     if branch is None and not branch_only and len(words) >= 2:
-        found = (_git(root, "log", default, "-F", f"--grep={wanted}", f"--since={since}", "--oneline", "-n", "1") or "").strip()
+        found = (store.git(root, "log", default, "-F", f"--grep={wanted}", f"--since={since}", "--oneline", "-n", "1") or "").strip()
         return {"name": wanted, "default": default, "tip": "", "merged": bool(found), "via_merge": True}
     return {}
 

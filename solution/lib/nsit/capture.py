@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import List, Optional
 
-from nsit import cli, redact, scope, store
+from nsit import grammar, redact, render, scope, store
 
 REMEMBER = (
     'nsit remember --text "<rule>" --why "<their reason>" [--scope-paths "<glob>"] '
@@ -26,7 +26,6 @@ MAX_BRIEF_ITEMS = 8
 SECRET_REASON = "this would store a secret in project memory; record only the variable name/location"
 GUARDED_NAMES = ("claude.md", "claude.local.md", "agents.md")
 GUARDED_DIRS = ("/.claude/rules/", "/.claude/nsit/")
-WRITE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 AUTO_ALLOW = ("remember", "list", "why", "learn")
 PLAIN_ARG = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*"|\\')*""")
 CREATED = "rules_created"
@@ -57,20 +56,12 @@ def nsit_argv(command: str) -> Optional[List[str]]:
     return argv if len(argv) >= 2 and argv[0] == "nsit" else None
 
 
-def _has_secret(text: str, ctx) -> bool:
-    return redact.scrub(text, str(ctx.root)) != text
-
-
 def _store_items(ctx) -> List[dict]:
     return [i for i in ctx.memory["items"] if i["status"] == "active" and i.get("target") == "store_only"]
 
 
 def _item_line(item: dict) -> str:
-    why = f": {item['why']}" if item.get("why") else ""
-    until = item.get("until") or {}
-    condition = f"; until {until['type']} {until.get('arg', '')}".rstrip() if until.get("type") else ""
-    task = f"; task {', '.join(item['scope']['task'])}" if item["scope"].get("task") else ""
-    return f"- [{item['id']}] {item['text']}{why} ({item['who']}, {item['when']}{condition}{task})"
+    return f"- [{item['id']}] {render.describe(item)}"
 
 
 def _session_start(event: dict, ctx) -> dict:
@@ -90,7 +81,7 @@ def done_sentence(sentences: List[str]) -> str:
     return next((s for s in sentences if not s.endswith("?") and DONE.search(CONDITION_CLAUSE.sub("", s))), "")
 
 
-def _own_nsit() -> bool:
+def own_nsit() -> bool:
     # hook PATH lacks plugin bin/; reject only a shadowing nsit
     found = shutil.which("nsit")
     return found is None or Path(found).resolve() == OWN_NSIT
@@ -130,19 +121,19 @@ def _pre_tool_use(event: dict, ctx) -> Optional[dict]:
     deny = {"permissionDecision": "deny", "permissionDecisionReason": SECRET_REASON}
     if tool == "Bash":
         command = tool_input.get("command") or ""
-        if any(_guarded(target, event, ctx) for target in scope.write_targets(command)) and _has_secret(command, ctx):
+        if any(_guarded(target, event, ctx) for target in scope.write_targets(command)) and redact.contains_secret(command, str(ctx.root)):
             return deny
         argv = nsit_argv(command)
-        if argv is None or not (argv[1] in AUTO_ALLOW or scope.read_only(command)) or not _own_nsit():
+        if argv is None or not (argv[1] in AUTO_ALLOW or scope.read_only(command)) or not own_nsit():
             return None
-        if _has_secret(command, ctx):
+        if redact.contains_secret(command, str(ctx.root)):
             return deny
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice memory CLI"}
-    if tool not in WRITE_TOOLS or not _guarded(str(scope.file_path(tool_input)), event, ctx):
+    if tool not in scope.FILE_TOOLS or not _guarded(str(scope.file_path(tool_input)), event, ctx):
         return None
     edits = tool_input.get("edits") or [tool_input]
     content = "\n".join(str(edit.get(key) or "") for edit in edits for key in ("content", "new_string", "new_source"))
-    return deny if _has_secret(content, ctx) else None
+    return deny if redact.contains_secret(content, str(ctx.root)) else None
 
 
 def _post_tool_use(event: dict, ctx) -> Optional[dict]:
@@ -159,7 +150,7 @@ def _post_tool_use(event: dict, ctx) -> Optional[dict]:
     ctx.state.setdefault(scope.SHOWN, []).append(kept.group(1))
     ctx.state.setdefault(CREATED, []).append(kept.group(1))
     try:
-        args = cli._parser().parse_args(argv[1:])
+        args = grammar.parser().parse_args(argv[1:])
     except SystemExit:
         return None
     text = store.clip(args.text)

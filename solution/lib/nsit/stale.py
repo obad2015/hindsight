@@ -5,7 +5,6 @@ import json
 import os
 import re
 import shlex
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -22,7 +21,7 @@ BARE_PATH = re.compile(r"(?<![\w`/.:~$-])((?:\.\.?/)?[\w.-]+(?:/[\w.-]+)+/?)")
 NEGATED = re.compile(r"(?:\bnot|\bnever|\binstead of|\bavoid|\bno longer)\s*$", re.I)
 PM_BUILTINS = {"install", "i", "add", "remove", "rm", "ci", "exec", "dlx", "why", "init", "create", "update", "up",
                "outdated", "publish", "link", "x", "audit", "list", "ls", "config", "help", "-v", "--version",
-               "workspace", "workspaces", "dlx", "global", "bin", "node"}
+               "workspace", "workspaces", "global", "bin", "node"}
 MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.%/ -]+?)\s*::?(?!=)", re.M)
 MAKE_INCLUDE = re.compile(r"^-?s?include\s", re.M)
 MOVE_TOOLS = ("mv", "git mv", "rm", "git rm", "rmdir")
@@ -161,11 +160,7 @@ def _git_renames(root: Path) -> Dict[str, str]:
     renames: Dict[str, str] = {}
     for args in (["log", "--diff-filter=R", "-M", "--name-status", "-n", "50", "--format="],
                  ["diff", "--cached", "-M", "--name-status", "--diff-filter=R"]):
-        try:
-            out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=2).stdout
-        except (OSError, subprocess.SubprocessError):
-            return renames
-        for line in out.splitlines():
+        for line in _git_lines(root, *args):
             parts = line.split("\t")
             if len(parts) == 3 and parts[0].startswith("R"):
                 renames.setdefault(parts[1], parts[2])
@@ -179,22 +174,14 @@ def _git_renames(root: Path) -> Dict[str, str]:
 
 
 def _git_lines(root: Path, *args: str) -> List[str]:
-    try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=2).stdout.splitlines()
-    except (OSError, subprocess.SubprocessError):
-        return []
+    return (store.git(root, *args) or "").splitlines()
 
 
 def _gitignored(root: Path, rels: List[str]) -> set:
     if not rels:
         return set()
-    try:
-        done = subprocess.run(["git", "-C", str(root), "check-ignore", "--stdin"],
-                              input="\n".join(rels + [f"{rel}/" for rel in rels]),
-                              capture_output=True, text=True, timeout=2)
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    return {line.rstrip("/") for line in done.stdout.splitlines()}
+    ignored = store.git(root, "check-ignore", "--stdin", stdin="\n".join(rels + [f"{rel}/" for rel in rels]))
+    return {line.rstrip("/") for line in (ignored or "").splitlines()}
 
 
 @dataclass
@@ -304,7 +291,7 @@ def scan(root: Path, related: Optional[List[str]] = None, moves: Optional[Dict[s
         new = _moved_to(known[0], renames, tree, snapshot)
         out.append(f"{ref.file} line {ref.line} points at `{ref.token}` which no longer exists{_hint(new, ref, root) if new else ''}.")
     if data != saved:
-        store._write_json(store.nsit_dir(root) / "stale.json", redact.scrub_obj(data, str(root)))
+        store.write_json(store.nsit_dir(root) / "stale.json", redact.scrub_obj(data, str(root)))
     return out
 
 

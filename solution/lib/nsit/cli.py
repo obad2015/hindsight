@@ -1,51 +1,11 @@
 from __future__ import annotations
 
-import argparse
 import os
 import re
 import sys
 from typing import List
 
-from nsit import checks, doctor, enforce, expiry, failures, redact, render, scope, store
-
-UNTIL_TYPES = ("date", "branch_merged", "path_exists", "path_absent", "manual")
-
-
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="nsit")
-    sub = parser.add_subparsers(dest="command", required=True)
-    remember = sub.add_parser("remember")
-    remember.add_argument("--text", required=True)
-    remember.add_argument("--why", default="")
-    remember.add_argument("--who")
-    remember.add_argument("--scope-paths", nargs="+", action="extend", default=[])
-    remember.add_argument("--scope-task", nargs="+", action="extend", default=[])
-    remember.add_argument("--until-type", choices=UNTIL_TYPES)
-    remember.add_argument("--until-arg", default="")
-    remember.add_argument("--replace")
-    sub.add_parser("list")
-    for name in ("expire", "forget", "relax"):
-        sub.add_parser(name).add_argument("id")
-    sub.add_parser("why").add_argument("path")
-    enforce = sub.add_parser("enforce", description="One call guards every file tool plus Bash writes to the glob.")
-    enforce.add_argument("--rule", help="CLAUDE.md line (or part of it) the guard enforces")
-    enforce.add_argument("--tool", required=True, help="Edit (all file tools and Bash writes), Bash, or Edit|Bash")
-    enforce.add_argument("--match", help="glob for Edit, regex for Bash")
-    enforce.add_argument("--glob", help="path glob for file tools, e.g. 'src/gen/**'")
-    enforce.add_argument("--regex", help="command regex for Bash, e.g. '^npm '")
-    enforce.add_argument("--level", choices=("remind", "block"), default="remind")
-    enforce.add_argument("--why", default="")
-    enforce.add_argument("--item")
-    learn = sub.add_parser("learn")
-    learn.add_argument("--bad", required=True)
-    learn.add_argument("--good", required=True)
-    learn.add_argument("--why", default="")
-    learn.add_argument("--replace")
-    sub.add_parser("doctor")
-    check = sub.add_parser("check")
-    check.add_argument("--install-hook", action="store_true")
-    check.add_argument("--message-file")
-    return parser
+from nsit import checks, doctor, enforce, expiry, failures, grammar, redact, render, scope, store
 
 
 def _remember(root, args) -> int:
@@ -71,7 +31,7 @@ def _remember(root, args) -> int:
     except LookupError as error:
         print(f"nsit: {error}", file=sys.stderr)
         return 1
-    known = {old["id"] for old in store.list(root, None)}
+    known = {old["id"] for old in store.load(root)["items"]}
     item = store.add(root, fields)
     if item is None:
         print("nsit: not remembered, it still looks like a secret", file=sys.stderr)
@@ -80,7 +40,7 @@ def _remember(root, args) -> int:
     if matcher and not item.get("enforce"):
         store.update(root, item["id"], enforce=[matcher])
         print(f"guarding edits to {matcher['match']} (remind, escalates to block on repeats)")
-    elif not item.get("enforce") and enforce.PROHIBIT.search(item["text"]):
+    elif not item.get("enforce") and scope.PROHIBIT.search(item["text"]):
         print(f"suggested guard: nsit enforce --item {item['id']} --tool Edit --glob '<path glob>'")
     target = render.target_for(item)
     if target == "store_only":
@@ -119,14 +79,14 @@ def _end(root, item_id: str, status: str) -> int:
 
 
 def main(argv: List[str]) -> int:
-    args = _parser().parse_args(argv)
+    args = grammar.parser().parse_args(argv)
     root = store.project_root(os.getcwd())
     if args.command == "remember":
         with store.locked(root):
             return _remember(root, args)
     if args.command == "list":
-        for item in store.list(root):
-            print(f"{item['id']}  {item['text']}: {item['why'] or 'no reason given'} ({item['who']}, {item['when']})")
+        for item in store.active(root):
+            print(f"{item['id']}  {render.describe(item)}")
         return 0
     if args.command == "expire":
         return _end(root, args.id, "expired")
@@ -142,7 +102,4 @@ def main(argv: List[str]) -> int:
         return failures.learn(root, args)
     if args.command == "doctor":
         return doctor.run(root)
-    if args.command == "check":
-        return checks.install_hook(root) if args.install_hook else checks.run(root, args.message_file)
-    print(f"nsit {args.command}: not implemented yet", file=sys.stderr)
-    return 2
+    return checks.install_hook(root) if args.install_hook else checks.run(root, args.message_file)

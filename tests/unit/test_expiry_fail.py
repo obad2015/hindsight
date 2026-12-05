@@ -66,7 +66,7 @@ class ExpiryFailTest(unittest.TestCase):
                     self.git_repo() if step == "GIT" else self.sh(step) if step else None
                 item = store.add(self.root, {"text": "Don't touch src/billing/", "until": until, "target": "store_only"})
                 out = self.hook("SessionStart", {})
-                self.assertEqual(store.list(self.root, None)[0]["status"], "expired" if expired else "active")
+                self.assertEqual(store.load(self.root)["items"][0]["status"], "expired" if expired else "active")
                 self.assertEqual("expired: Don't touch src/billing/" in out, expired)
                 self.assertEqual(item["id"] in out, not expired)
 
@@ -143,7 +143,7 @@ class ExpiryFailTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             failures.learn(self.root, args)
         self.assertRegex((self.root / "CLAUDE.md").read_text(), r"^# Shop\n- Use `make test`, not `npm test`: tests need TEST_DB_URL \(.*\)\n$")
-        match = store.list(self.root)[0]["enforce"][0]["match"]
+        match = store.active(self.root)[0]["enforce"][0]["match"]
         self.assertEqual([bool(re.search(match, c)) for c in ("npm test", "npm run test -- -x", "npm testing")], [True, True, False])
         denied = self.hook("PreToolUse", bash, "s2")
         self.assertIn('"permissionDecision": "deny"', denied)

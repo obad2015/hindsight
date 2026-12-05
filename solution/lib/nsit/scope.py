@@ -19,10 +19,12 @@ READ_ONLY = {"cat", "less", "head", "tail", "ls", "grep", "rg", "find", "wc", "f
 GIT_READ = {"diff", "log", "show", "status", "ls-files", "grep", "blame", "rev-parse"}
 BRANCH_LIST = {"-a", "-r", "-v", "-vv", "--all", "--remotes", "--list"}
 NSIT_READ = {"list", "why"}
-HOLD = re.compile(
-    r"(?i)\b(?:(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)|leave\b[^.]*\balone|"
-    r"hold off|hands off|(?:ping|ask)\b[^.]*\bbefore touching)\b"
+PROHIBIT = re.compile(r"(?i)\b(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)")
+SURE_PATH = re.compile(
+    PROHIBIT.pattern + r"\s+(?:(?:the|any|anything|files?|in|under)\s+)*`?"
+    r"(?P<path>[\w.*?-]*/[\w.*?/-]*|(?!(?:e\.g|i\.e)\b)[\w*?-]+\.[A-Za-z*?][\w*?]*)"
 )
+HOLD = re.compile(PROHIBIT.pattern + r"\b|\b(?:leave\b[^.]*\balone|hold off|hands off|(?:ping|ask)\b[^.]*\bbefore touching)\b", re.I)
 BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
 DENY_SHOWN = 2
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
@@ -153,11 +155,9 @@ def read_only(command: str) -> bool:
 
 
 def guards(item: dict) -> List[dict]:
-    from nsit import enforce
-
     if item.get("enforce"):
         return item["enforce"]
-    held = item.get("until") or enforce.SURE_PATH.search(item["text"])
+    held = item.get("until") or SURE_PATH.search(item["text"])
     if held and item["scope"].get("paths") and HOLD.search(item["text"]):
         return [{"tool": "Edit", "match": glob, "level": "remind"} for glob in item["scope"]["paths"]]
     return []
@@ -167,13 +167,13 @@ def file_path(tool_input: dict) -> str:
     return tool_input.get("file_path") or tool_input.get("notebook_path") or ""
 
 
-def describe(item: dict) -> str:
-    why = f", why: {item['why']}" if item.get("why") else ""
-    return f"{item['text']} ({item['who']}, {item['when']}{why})"
-
-
 def deny_reason(item: dict) -> str:
-    return f"never-say-it-twice: {describe(item)}. Re-run if it still applies."
+    return f"never-say-it-twice: {render.describe(item)}. Re-run if it still applies."
+
+
+def deny_text(reasons: List[str], target: str) -> str:
+    more = [f"+{len(reasons) - DENY_SHOWN} more (nsit why {target})"] * (len(reasons) > DENY_SHOWN)
+    return "\n".join(reasons[:DENY_SHOWN] + more)
 
 
 def first_time(state: dict, item_id: str) -> bool:
@@ -204,7 +204,7 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
     if not hits:
         return None
     _stamp(ctx.root, hits)
-    return {"additionalContext": "never-say-it-twice, applies to this task:\n" + "\n".join(f"- {describe(i)}" for i in hits)}
+    return {"additionalContext": "never-say-it-twice, applies to this task:\n" + "\n".join(f"- {render.describe(i)}" for i in hits)}
 
 
 def _touched_paths(event: dict, root: Path) -> List[str]:
@@ -228,21 +228,20 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
     paths = _touched_paths(event, ctx.root)
     hits = []
     for item in _active(ctx):
-        scope = item["scope"]
+        where = item["scope"]
         if (guards(item) and not reading) or (item.get("target") == "rule_file" and not lands_late):
             continue
-        by_command = tool == "Bash" and any(regex_hit(pattern, command) for pattern in scope.get("commands", []))
-        by_path = any(glob_match(glob, rel) for glob in scope.get("paths", []) for rel in paths)
+        by_command = tool == "Bash" and any(regex_hit(pattern, command) for pattern in where.get("commands", []))
+        by_path = any(glob_match(glob, rel) for glob in where.get("paths", []) for rel in paths)
         if (by_command or by_path) and first_time(ctx.state, item["id"]):
             hits.append(item)
     if not hits:
         return None
     _stamp(ctx.root, hits)
     if lands_late and not reading:
-        shown = [deny_reason(i) for i in hits[:DENY_SHOWN]]
-        shown += [f"+{len(hits) - DENY_SHOWN} more (nsit why {paths[0] if paths else '<path>'})"] * (len(hits) > DENY_SHOWN)
-        return {"permissionDecision": "deny", "permissionDecisionReason": "\n".join(shown)}
-    return {"additionalContext": "never-say-it-twice, applies here:\n" + "\n".join(f"- {describe(i)}" for i in hits)}
+        reason = deny_text([deny_reason(i) for i in hits], paths[0] if paths else "<path>")
+        return {"permissionDecision": "deny", "permissionDecisionReason": reason}
+    return {"additionalContext": "never-say-it-twice, applies here:\n" + "\n".join(f"- {render.describe(i)}" for i in hits)}
 
 
 def _rule_globs(text: str) -> List[str]:
@@ -275,13 +274,13 @@ def why(root: Path, path: str) -> int:
     if render.START in lines and render.END in lines:
         out.append("CLAUDE.md (global, managed by nsit)")
         out += [f"  {line}" for line in lines[lines.index(render.START) + 1 : lines.index(render.END)]]
-    for item in store.list(root):
+    for item in store.active(root):
         matcher = next((m for m in item.get("enforce") or [] if "Bash" not in m["tool"] and glob_match(m["match"], rel)), None)
         enforced = matcher is not None
         scoped = item["target"] == "store_only" and any(glob_match(glob, rel) for glob in item["scope"]["paths"])
         if enforced or scoped:
             guard = f", {matcher['level']} on {matcher['match']}, {item['violations']} violations" if enforced else ""
-            out.append(f"store {item['id']} [{item['source']}{guard}]: {describe(item)}")
+            out.append(f"store {item['id']} [{item['source']}{guard}]: {render.describe(item)}")
     print("\n".join(out) if out else f"no rules apply to {rel}")
     return 0
 

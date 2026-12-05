@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from datetime import date
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
@@ -32,7 +31,7 @@ def _usage_path(root: Path) -> Path:
 
 
 def load_usage(root: Path) -> dict:
-    return store._read_json(_usage_path(root), {"sessions": 0, "seen": {}})
+    return store.read_json(_usage_path(root), {"sessions": 0, "seen": {}})
 
 
 def _used(item: dict) -> bool:
@@ -50,7 +49,7 @@ def _retirable(item: dict, idle: int) -> bool:
 
 
 def _norm(text: str) -> str:
-    return " ".join(re.sub(r"\([^()]*, \d{4}-\d\d-\d\d\)", " ", text.lower()).split()).rstrip(". ")
+    return " ".join(render.bare(text).lower().split()).rstrip(". ")
 
 
 def _item_proposals(root: Path, active: List[dict]) -> List[Proposal]:
@@ -78,12 +77,12 @@ def _bullets(root: Path) -> List[Line]:
         rel = str(path.relative_to(root))
         for number, line in enumerate(lines[start:], start + 1):
             if render.BULLET.match(line):
-                found.append(Line(rel, number, line, render.MANAGED_SUFFIX.sub("", render.BULLET.sub("", line).strip())))
+                found.append(Line(rel, number, line, render.bare(line)))
     return found
 
 
 def _subject(text: str) -> set:
-    return store._tokens(store.NEGATION.sub(" ", text))
+    return store.tokens(store.NEGATION.sub(" ", text))
 
 
 def _drop(line: Line, managed: Dict[tuple, str]) -> str:
@@ -98,8 +97,8 @@ def _line_proposals(root: Path, items: List[dict]) -> List[Proposal]:
     for index, first in enumerate(lines):
         for second in lines[index + 1:]:
             where = f"{first.rel}:{first.number} and {second.rel}:{second.number}"
-            if store._polarity(first.text) == store._polarity(second.text):
-                if store._similar(first.text, second.text):
+            if store.polarity(first.text) == store.polarity(second.text):
+                if store.similar(first.text, second.text):
                     found.append(Proposal("duplicate", f"near-duplicate lines {where}: {second.text}", _drop(second, managed)))
                 continue
             subjects = _subject(first.text), _subject(second.text)
@@ -112,7 +111,7 @@ def _line_proposals(root: Path, items: List[dict]) -> List[Proposal]:
 
 
 def proposals(root: Path, usage: dict) -> List[Proposal]:
-    everything = store.list(root, None)
+    everything = store.load(root)["items"]
     active = [item for item in everything if item["status"] == "active"]
     found = []
     for item in active:
@@ -163,7 +162,7 @@ def _session_start(event: dict, ctx) -> Optional[dict]:
         nudge = bool(count) and usage.get("nudged") != today
         if nudge:
             usage["nudged"] = today
-        store._write_json(_usage_path(ctx.root), usage)
+        store.write_json(_usage_path(ctx.root), usage)
     return {"additionalContext": f"never-say-it-twice: {count} cleanup proposals, run `nsit doctor`"} if nudge else None
 
 

@@ -26,6 +26,18 @@ def line_for(item: dict) -> str:
     return f"- {text if text.endswith('...') else text.rstrip('.')}{why} ({item['who']}, {item['when']})"
 
 
+def describe(item: dict) -> str:
+    why = f", why: {item['why']}" if item.get("why") else ""
+    until = item.get("until") or {}
+    condition = f"; until {until['type']} {until.get('arg', '')}".rstrip() if until.get("type") else ""
+    task = f"; task {', '.join(item['scope']['task'])}" if item["scope"].get("task") else ""
+    return f"{item['text']} ({item['who']}, {item['when']}{why}{condition}{task})"
+
+
+def bare(line: str) -> str:
+    return MANAGED_SUFFIX.sub("", BULLET.sub("", line).strip()).strip()
+
+
 def target_for(item: dict) -> str:
     if item.get("until") or item["scope"]["task"]:
         return "store_only"
@@ -61,7 +73,7 @@ def _rewrite(path: Path, lines: List[str]) -> None:
 
 def _matches(line: str, wanted: str) -> bool:
     body = BULLET.sub("", line).strip()
-    managed = MANAGED_SUFFIX.sub("", body)
+    managed = bare(line)
     if wanted in (body.rstrip("."), managed.rstrip(".")):
         return True
     return managed != body and managed.startswith(wanted + ":")

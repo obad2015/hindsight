@@ -45,7 +45,7 @@ class Judge2Test(unittest.TestCase):
         item = store.add(self.root, {"text": "Use named exports", "why": "tree shaking", "who": "Priya", "when": "2026-12-05"})
         line = "- Use named exports: tree shaking (Priya, 2026-12-05)"
         self.assertEqual(self.run_cli("enforce", "--rule", line, "--tool", "Edit", "--glob", "apps/**")[0], 0)
-        self.assertEqual([(i["id"], bool(i["enforce"])) for i in store.list(self.root)], [(item["id"], True)])
+        self.assertEqual([(i["id"], bool(i["enforce"])) for i in store.active(self.root)], [(item["id"], True)])
 
     def test_doctor_retire_orphan_duplicate(self):
         (self.root / "CLAUDE.md").write_text("- kept line (a, 2026-01-01)\n")

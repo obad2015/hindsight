@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import List, NamedTuple, Optional
 
-from nsit import scope, store
+from nsit import render, scope, store
 
 ALLOW = "[nsit-allow]"
 HOOK_NAME = "commit-msg"
@@ -16,23 +15,15 @@ class Command(NamedTuple):
     text: str
 
 
-def _git(root: Path, *args: str) -> Optional[str]:
-    try:
-        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
 def _changes(root: Path, message_file: Optional[str]) -> tuple:
-    staged = (_git(root, "diff", "--cached", "--name-only") or "").splitlines()
+    staged = (store.git(root, "diff", "--cached", "--name-only", timeout=10) or "").splitlines()
     if message_file:
         lines = Path(message_file).read_text().splitlines()
         return staged, "\n".join(line for line in lines if not line.startswith("#"))
     if staged:
         return staged, ""
-    head = _git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "HEAD") or ""
-    return head.splitlines(), _git(root, "log", "-1", "--format=%B") or ""
+    head = store.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "HEAD", timeout=10) or ""
+    return head.splitlines(), store.git(root, "log", "-1", "--format=%B", timeout=10) or ""
 
 
 def _commands(root: Path) -> List[Command]:
@@ -51,14 +42,14 @@ def _commands(root: Path) -> List[Command]:
 
 
 def violations(root: Path, message_file: Optional[str]) -> List[str]:
-    items = [item for item in store.list(root) if scope.guards(item)]
-    in_git = _git(root, "rev-parse", "--git-dir") is not None
+    items = [item for item in store.active(root) if scope.guards(item)]
+    in_git = store.git(root, "rev-parse", "--git-dir", timeout=10) is not None
     files, message = _changes(root, message_file) if in_git else ([], "")
     allowed = ALLOW in message
     commands = _commands(root)
     found = []
     for item in items:
-        rule = f"rule {item['id']}: {scope.describe(item)}"
+        rule = f"rule {item['id']}: {render.describe(item)}"
         for matcher in scope.guards(item):
             if "Bash" in matcher["tool"]:
                 found += [
@@ -83,7 +74,7 @@ def run(root: Path, message_file: Optional[str]) -> int:
 
 
 def install_hook(root: Path) -> int:
-    hooks = _git(root, "rev-parse", "--git-path", "hooks")
+    hooks = store.git(root, "rev-parse", "--git-path", "hooks", timeout=10)
     if hooks is None:
         print("nsit check: not a git repository, no hook installed")
         return 1
