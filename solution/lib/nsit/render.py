@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import List, NamedTuple, Optional
 
@@ -60,17 +61,34 @@ def _rule_file(root: Path, item: dict) -> Path:
     return root / ".claude" / "rules" / f"nsit-{slug + '-' if slug else ''}{item['id']}.md"
 
 
+def _encoding(data: bytes) -> str:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "latin-1"
+    return "utf-8"
+
+
 def read_lines(path: Path) -> List[str]:
-    return path.read_text(errors="surrogateescape").splitlines() if path.is_file() else []
+    if not path.is_file():
+        return []
+    data = path.read_bytes()
+    lines = re.split(r"\r?\n", data.decode(_encoding(data)))
+    return lines[:-1] if lines[-1] == "" else lines
 
 
 def _write_lines(path: Path, lines: List[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
-    newline = "\r\n" if path.is_file() and b"\r\n" in path.read_bytes() else "\n"
+    data = path.read_bytes() if path.is_file() else b""
+    newline = "\r\n" if b"\r\n" in data else "\n"
+    try:
+        encoded = (newline.join(lines) + newline).encode(_encoding(data))
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{path.name} is Latin-1 and cannot hold {error.object[error.start:error.end]!r}; not written") from None
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-nsit-")
-    with os.fdopen(fd, "w", errors="surrogateescape", newline="") as handle:
-        handle.write(newline.join(lines) + newline)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(encoded)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
 
@@ -83,6 +101,7 @@ def _rewrite(path: Path, lines: List[str]) -> None:
 
 
 def _matches(line: str, wanted: str) -> bool:
+    line, wanted = unicodedata.normalize("NFC", line), unicodedata.normalize("NFC", wanted)
     body = BULLET.sub("", line).strip()
     managed = bare(line)
     if wanted in (body.rstrip("."), managed.rstrip(".")):

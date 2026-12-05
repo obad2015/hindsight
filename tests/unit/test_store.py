@@ -32,12 +32,12 @@ class StoreTest(unittest.TestCase):
         self.root = Path(self.tmp.name).resolve()
         self.addCleanup(self.tmp.cleanup)
 
-    def test_dedupe_bumps_hits_and_refreshes_why(self):
+    def test_dedupe_bumps_hits_and_keeps_why(self):
         first = store.add(self.root, {"text": "use pnpm, never npm", "why": "old"})
         again = store.add(self.root, {"text": "never npm, use pnpm", "why": "workspaces break"})
         other = store.add(self.root, {"text": "money in billing is integer cents"})
         self.assertEqual(again["id"], first["id"])
-        self.assertEqual([(i["hits"], i["why"]) for i in store.active(self.root)], [(1, "workspaces break"), (0, "")])
+        self.assertEqual([(i["hits"], i["why"]) for i in store.active(self.root)], [(1, "old"), (0, "")])
         self.assertNotEqual(other["id"], first["id"])
         self.assertEqual((self.root / ".claude/nsit/.gitignore").read_text(), "*\n")
 
@@ -48,6 +48,8 @@ class StoreTest(unittest.TestCase):
             ({"text": "Leave checkout alone"}, {"text": "Leave checkout alone", "until": until}),
             ({"text": "Cents only"}, {"text": "Cents only", "scope": {"paths": ["a/**"], "commands": [], "task": []}}),
             ({"text": "word " * 60 + "use pnpm"}, {"text": "word " * 60 + "use npm"}),
+            ({"text": "The billing service must call the payments gateway first"},
+             {"text": "The search service must call the ranking gateway first"}),
         ):
             with self.subTest(second):
                 self.assertNotEqual(store.add(self.root, first)["id"], store.add(self.root, second)["id"])
@@ -139,6 +141,8 @@ class StoreTest(unittest.TestCase):
              "repo/apps/web"),
             ("store beats nearer CLAUDE.md", ["repo/.claude/nsit/", "repo/pkg/CLAUDE.md"], "repo/pkg", None, "repo"),
             ("project dir env wins", ["repo/.git/", "other/"], "repo", "other", "other"),
+            ("env subfolder finds root CLAUDE.md", ["repo/.git/", "repo/CLAUDE.md", "repo/api/"], "repo/api", "repo/api", "repo"),
+            ("env walk stops at git top", ["CLAUDE.md", "repo/.git/", "repo/api/"], "repo/api", "repo/api", "repo"),
         ]
         for name, paths, cwd, env, expected in rows:
             with self.subTest(name), mock.patch.dict(os.environ):
@@ -183,6 +187,14 @@ class StoreTest(unittest.TestCase):
         with mock.patch.object(render, "place", side_effect=OSError("read-only")):
             self.assertEqual(self.cli("remember", "--text", "Money is cents"), 1)
         self.assertEqual([i["text"] for i in store.active(self.root)], ["Use pnpm"])
+
+    def test_latin1_replace_matches_and_refuses_mixed_encoding(self):
+        (self.root / "CLAUDE.md").write_bytes(b"- Owner: Ren\xe9e handles releases.\n")
+        self.assertEqual(self.cli("remember", "--text", "Owner: Ren\xe9e ships releases",
+                                  "--replace", "Owner: Rene\u0301e handles releases."), 0)
+        self.assertRegex((self.root / "CLAUDE.md").read_bytes(), rb"^- Owner: Ren\xe9e ships releases \([^)]*\)\n$")
+        self.assertEqual(self.cli("remember", "--text", "Name files in \u65e5\u672c"), 1)
+        self.assertEqual(len((self.root / "CLAUDE.md").read_bytes().splitlines()), 1)
 
 
 if __name__ == "__main__":

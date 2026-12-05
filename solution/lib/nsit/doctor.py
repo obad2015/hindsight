@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
+import math
 import re
 import shlex
+from collections import Counter
 from datetime import date
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from nsit import expiry, render, scope, store
 
@@ -131,29 +135,50 @@ def _drop(line: Line, managed: Dict[tuple, str]) -> str:
     return f"nsit forget {item_id}" if item_id else f"delete line {line.number} in {line.rel}"
 
 
-def _line_proposals(root: Path, items: List[dict]) -> List[Proposal]:
-    managed = {(item.get("file"), item.get("line")): item["id"] for item in items}
+def _jaccard(first: set, second: set) -> float:
+    return len(first & second) / max(len(first | second), 1)
+
+
+def _pairs(sets: List[set], threshold: float) -> Set[Tuple[int, int]]:
+    count = Counter(token for tokens in sets for token in tokens)
+    index: Dict[str, List[int]] = {}
+    pairs = set()
+    for number, tokens in enumerate(sets):
+        rare = sorted(tokens, key=lambda token: (count[token], token))
+        for token in rare[: len(rare) - math.ceil(threshold * len(rare)) + 1]:
+            pairs.update((other, number) for other in index.get(token, []))
+            index.setdefault(token, []).append(number)
+    return pairs
+
+
+def _lines(root: Path, items: List[dict]) -> List[Line]:
     stored = [Line(f"store item {item['id']}", 0, item["text"], item["text"]) for item in items if item.get("target") == "store_only"]
-    managed.update({(line.rel, line.raw): line.rel.rsplit(" ", 1)[-1] for line in stored})
-    lines = _bullets(root) + stored
+    return _bullets(root) + stored
+
+
+def _line_proposals(root: Path, items: List[dict]) -> List[Proposal]:
+    lines = _lines(root, items)
+    managed = {(item.get("file"), item.get("line")): item["id"] for item in items}
+    managed.update({(line.rel, line.raw): line.rel.rsplit(" ", 1)[-1] for line in lines if not line.number})
+    words = [store.tokens(line.text) for line in lines]
+    subjects = [_subject(line.text) for line in lines]
+    polarities = [store.polarity(line.text) for line in lines]
     found = []
-    for index, first in enumerate(lines):
-        for second in lines[index + 1:]:
-            where = f"{first.where()} and {second.where()}"
-            if store.polarity(first.text) == store.polarity(second.text):
-                if store.similar(first.text, second.text):
-                    found.append(Proposal("duplicate", f"near-duplicate lines {where}: {second.text}", _drop(second, managed)))
-                continue
-            subjects = _subject(first.text), _subject(second.text)
-            if len(subjects[0] & subjects[1]) / max(len(subjects[0] | subjects[1]), 1) >= SUBJECT_SAME:
-                found.append(Proposal(
-                    "contradiction", f"contradicting lines {where}: '{first.text}' vs '{second.text}'",
-                    f"keep one: {_drop(first, managed)} or {_drop(second, managed)}",
-                ))
+    for a, b in sorted(_pairs(words, store.JACCARD_SAME) | _pairs(subjects, SUBJECT_SAME)):
+        first, second = lines[a], lines[b]
+        if polarities[a] == polarities[b]:
+            if _jaccard(words[a], words[b]) >= store.JACCARD_SAME:
+                found.append(Proposal("duplicate", f"near-duplicate lines {first.where()} and {second.where()}: {second.text}",
+                                      _drop(second, managed)))
+        elif _jaccard(subjects[a], subjects[b]) >= SUBJECT_SAME:
+            found.append(Proposal(
+                "contradiction", f"contradicting lines {first.where()} and {second.where()}: '{first.text}' vs '{second.text}'",
+                f"keep one: {_drop(first, managed)} or {_drop(second, managed)}",
+            ))
     return found
 
 
-def proposals(root: Path, usage: dict) -> List[Proposal]:
+def proposals(root: Path, usage: dict, pairwise: bool = True) -> List[Proposal]:
     everything = store.load(root)["items"]
     active = [item for item in everything if item["status"] == "active"]
     found = []
@@ -171,7 +196,7 @@ def proposals(root: Path, usage: dict) -> List[Proposal]:
                 f"delete line {lines.index(item['line']) + 1} in {item['file']}",
             ))
     found += _item_proposals(root, active)
-    found += _line_proposals(root, active)
+    found += _line_proposals(root, active) if pairwise else []
     found += _rot_proposals(root, everything, active)
     size = len(render.read_lines(root / "CLAUDE.md"))
     if size > MAX_LINES:
@@ -199,9 +224,13 @@ def _session_start(event: dict, ctx) -> Optional[dict]:
         if usage.get("last_session") != ctx.session_id:
             usage["sessions"] += 1
             usage["last_session"] = ctx.session_id
-        active = [item["id"] for item in ctx.memory["items"] if item["status"] == "active"]
-        usage["seen"] = {item_id: usage["seen"].get(item_id, usage["sessions"]) for item_id in active}
-        count = sum(proposal.kind in NUDGE_KINDS for proposal in proposals(ctx.root, usage))
+        live = [item for item in ctx.memory["items"] if item["status"] == "active"]
+        usage["seen"] = {item["id"]: usage["seen"].get(item["id"], usage["sessions"]) for item in live}
+        digest = hashlib.sha256(json.dumps(_lines(ctx.root, live)).encode()).hexdigest()
+        if usage.get("lines_hash") != digest:
+            found = _line_proposals(ctx.root, live)
+            usage["lines_hash"], usage["line_nudges"] = digest, sum(proposal.kind in NUDGE_KINDS for proposal in found)
+        count = sum(proposal.kind in NUDGE_KINDS for proposal in proposals(ctx.root, usage, pairwise=False)) + usage["line_nudges"]
         today = date.today().isoformat()
         nudge = bool(count) and usage.get("nudged") != today
         if nudge:

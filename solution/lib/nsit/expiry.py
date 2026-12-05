@@ -48,7 +48,7 @@ def branch_status(root: Path, wanted: str, branch_only: bool, since: str) -> Opt
         merged = (store.git(root, "branch", "--merged", default, "--format=%(refname:short)") or "").split()
         tip = (store.git(root, "rev-parse", f"refs/heads/{branch}") or "").strip()
         mainline = (store.git(root, "rev-list", "--first-parent", "-n", "2000", default) or "").split()
-        return {"name": f"branch {branch}", "default": default, "tip": tip, "merged": branch in merged,
+        return {"name": f"branch {branch}", "default": default, "tip": tip[:12], "merged": branch in merged,
                 "via_merge": tip not in mainline}
     words = [word for word in re.findall(r"[a-z0-9]+", wanted.lower()) if word not in FILLER]
     if branch is None and not branch_only and len(words) >= 2:

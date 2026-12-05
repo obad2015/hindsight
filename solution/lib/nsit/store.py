@@ -15,7 +15,7 @@ from typing import Iterator, List, Optional
 
 from nsit import redact
 
-JACCARD_SAME = 0.6
+JACCARD_SAME = 0.8
 TEXT_MAX = 240
 NEGATION = re.compile(r"\b(?:never|don'?t|do not|no|stop|avoid|instead)\b", re.I)
 LOG_MAX_BYTES = 256_000
@@ -23,11 +23,13 @@ _lock_depth = 0
 
 
 def project_root(cwd: str) -> Path:
-    if os.environ.get("CLAUDE_PROJECT_DIR"):
-        return Path(os.environ["CLAUDE_PROJECT_DIR"]).resolve()
-    start = Path(cwd).resolve()
+    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd).resolve()
+    chain = [start, *start.parents]
+    top = next((index for index, folder in enumerate(chain) if (folder / ".git").exists()), None)
+    if top is not None or os.environ.get("CLAUDE_PROJECT_DIR"):
+        chain = chain[: (top or 0) + 1]
     for markers in ((".claude/nsit",), ("CLAUDE.md", ".git")):
-        found = next((folder for folder in (start, *start.parents) if any((folder / m).exists() for m in markers)), None)
+        found = next((folder for folder in chain if any((folder / m).exists() for m in markers)), None)
         if found:
             return found
     return start
@@ -179,7 +181,7 @@ def add(root: Path, item: dict) -> Optional[dict]:
             if not clipped and _same(existing, new):
                 existing["hits"] += 1
                 existing["when"] = today
-                existing["why"] = new["why"] or existing["why"]
+                existing["why"] = existing["why"] or new["why"]
                 save(root, data)
                 return existing
         data["items"].append(new)

@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 from nsit import redact, scope, store
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".claude"}
-MAX_FILES, MAX_LINES, MAX_WALK = 30, 400, 5000
+MAX_FILES, MAX_LINES, MAX_WALK = 30, 2000, 5000
 EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".md")
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 MAKE_DIR_FLAGS = ("-C", "-f", "--directory", "--file", "--makefile")
@@ -238,7 +238,7 @@ def _load(root: Path) -> dict:
         data = json.loads((store.nsit_dir(root) / "stale.json").read_text())
     except (OSError, ValueError):
         data = {}
-    return {"paths": data.get("paths", {}), "commands": data.get("commands", []), "shown": data.get("shown", [])}
+    return {"paths": data.get("paths", {}), "commands": data.get("commands", [])}
 
 
 def _hint(new: str, ref: Ref, root: Path) -> str:
@@ -247,11 +247,11 @@ def _hint(new: str, ref: Ref, root: Path) -> str:
     return f" (moved to `{shown}{'/' if ref.token.endswith('/') else ''}`?)"
 
 
-def scan(root: Path, related: Optional[List[str]] = None, moves: Optional[Dict[str, str]] = None,
+def scan(root: Path, shown: List[str], related: Optional[List[str]] = None, moves: Optional[Dict[str, str]] = None,
          files: Optional[List[Path]] = None, commands_only: bool = False) -> List[str]:
     saved = _load(root)
     data = copy.deepcopy(saved)
-    snapshot, shown = saved["paths"], data["shown"]
+    snapshot = saved["paths"]
     out, missing = [], []
     for path in files if files is not None else instruction_files(root):
         for ref in refs(root, path):
@@ -304,8 +304,12 @@ def _nudge(lines: List[str]) -> Optional[dict]:
             "systemMessage": "\n".join(f"never-say-it-twice: {line}" for line in shown)}
 
 
+def _shown(ctx) -> List[str]:
+    return ctx.state.setdefault("stale_shown", [])
+
+
 def _on_session_start(event: dict, ctx) -> Optional[dict]:
-    return _nudge(scan(ctx.root))
+    return _nudge(scan(ctx.root, _shown(ctx)))
 
 
 def _moves(command: str, root: Path, cwd: Optional[str]) -> Dict[str, Optional[str]]:
@@ -338,15 +342,15 @@ def _on_post_tool(event: dict, ctx) -> Optional[dict]:
         if not moves:
             return None
         known = {src: dst for src, dst in moves.items() if dst}
-        return _nudge(scan(ctx.root, related=list(moves), moves=known))
+        return _nudge(scan(ctx.root, _shown(ctx), related=list(moves), moves=known))
     if tool not in scope.FILE_TOOLS or not scope.file_path(tool_input):
         return None
     rel = scope.rel_path(ctx.root, event.get("cwd"), scope.file_path(tool_input)) or ""
     if Path(rel).name in ("package.json", *MAKEFILES):
-        return _nudge(scan(ctx.root, commands_only=True))
+        return _nudge(scan(ctx.root, _shown(ctx), commands_only=True))
     target = ctx.root / rel
     if (Path(rel).name == "CLAUDE.md" or rel.startswith(".claude/rules/")) and target in instruction_files(ctx.root):
-        return _nudge(scan(ctx.root, files=[target]))
+        return _nudge(scan(ctx.root, _shown(ctx), files=[target]))
     return None
 
 

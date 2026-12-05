@@ -108,7 +108,15 @@ class ExpiryFailTest(unittest.TestCase):
                     self.assertIn(text, out)
                 self.assertEqual("stale" in out, bool(expected))
                 if event:
-                    self.assertNotIn("stale", self.hook(event[0], event[1], "s9"))
+                    self.assertNotIn("stale", self.hook(*event))
+                    self.assertEqual("stale" in self.hook("SessionStart", {}, "s9"), bool(expected))
+
+    def test_branch_hold_without_own_commits_survives_sessions(self):
+        self.sh("git init -q -b main", f"git {' '.join(GIT)} commit -q --allow-empty -m init", "git branch feat")
+        store.add(self.root, {"text": "Leave a alone", "until": {"type": "branch_merged", "arg": "feat"}, "target": "store_only"})
+        self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        self.assertNotIn("expired", self.hook("SessionStart", {}, "s2"))
+        self.assertEqual(store.load(self.root)["items"][0]["status"], "active")
 
     def test_same_goal(self):
         cases = [("npm test", "make test", True), ("pytest", "PYTHONPATH=. pytest", True),
