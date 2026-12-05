@@ -25,6 +25,19 @@ Scratch script (not in repo) at HEAD `db9c7fd`; seeds 7, 11, 23; projects under 
 - 225/237 leaks involve a noun outside SECRET_NOUN (DSN, login, connection string, webhook, bare key) or a connector the patterns lack (`set to`, `->`, `use X for`).
 - Vendor misses are `SG.` and `glpat-` (generator used lowercase+digits, so entropy check also missed them).
 
+## Rerun with the raw-text refusal gate
+
+Same script plus `redact.looks_like_credential(raw text)`, seeds 7, 11, 23, working tree on `9823e54`.
+
+| metric | value |
+|---|---|
+| refused by gate | 795/900 |
+| scrub leak rate | 10/900 (1.1%), 0 of them refused |
+| persisted runs | 1/180 (`the db webhook Harbordq`: CLAUDE.md, memory.json, remember stdout) |
+| harmless sentences refused | 0/600 |
+
+- All 10 leaks are the bare `noun value` connector (`key omyahewl`, `prod DSN Sunflowerms`).
+
 ## Leak rate by noun x connector x shape (rows with leaks)
 
 | noun | connector | shape | leaked/runs |

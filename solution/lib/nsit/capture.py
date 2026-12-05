@@ -148,10 +148,10 @@ def _pre_tool_use(event: dict, ctx) -> Optional[dict]:
         argv = nsit_argv(command)
         if argv is None or not (argv[1] in AUTO_ALLOW or scope.read_only(plain)) or not own_nsit():
             return None
-        if redact.contains_secret(command, str(ctx.root)):
-            return deny
         if argv[1] in ("remember", "learn") and redact.looks_like_credential(command):
             return {"permissionDecision": "deny", "permissionDecisionReason": redact.CREDENTIAL_REASON}
+        if redact.contains_secret(command, str(ctx.root)):
+            return deny
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice memory CLI"}
     if tool not in scope.FILE_TOOLS or not _guarded(str(scope.file_path(tool_input)), event, ctx):
         return None

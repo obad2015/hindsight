@@ -98,6 +98,8 @@ class CaptureTest(unittest.TestCase):
             ("wrapped part not allowed", "PreToolUse", _bash("sudo cat a; nsit list"), None),
             ("secret in argv denied", "PreToolUse", _bash(f"nsit remember --text 'token is {TOKEN}'"), "deny"),
             ("credential remember denied", "PreToolUse", _bash("nsit remember --text 'use " + "kxdy11hd" + " for the DSN'"), "deny"),
+            ("scrubbable credential gets where-it-lives", "PreToolUse",
+             _bash("nsit remember --text 'the DSN is 9f2c7a1e4b8d06f35a7c2e91d4b06f8a'"), "record only where it lives"),
             ("secret write denied", "PreToolUse",
              {"tool_name": "Edit", "tool_input": {"file_path": "/x/.claude/rules/a.md", "new_string": TOKEN}}, "deny"),
             ("multiedit edits denied", "PreToolUse",

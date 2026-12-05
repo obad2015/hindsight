@@ -52,6 +52,9 @@ All writes stay under the project root: the nearest folder with `.claude/nsit`, 
 
 One scrubber, `redact.scrub`, sits at every exit: CLI input, `store.add`/`store.save`, every rendered line, session state, side files and every string of every hook output. What is still secret after scrubbing is refused or withheld.
 
+- Refusal gate: `nsit remember`/`learn` text and why, and their PreToolUse call, are checked raw, before scrubbing. A credential-shaped sentence (`the DSN is X`, `use X for the token`) is refused with "record only where it lives (e.g. 'in 1Password' or 'env DB_URL')", so nothing like `the DSN is [REDACTED]` is stored.
+- Fuzz ([secret-fuzz](docs/experiments/secret-fuzz.md), 3 seeds): 900 credential sentences, 795 refused by the gate, scrub leaks 10/900 (all bare `noun value`, e.g. `prod key Harborxj`), 1/180 end-to-end runs persisted a value; 0/600 harmless sentences refused.
+
 - PreToolUse denies Edit/Write/Bash writes to `CLAUDE.md`, `AGENTS.md`, `.claude/rules/**` or `.claude/nsit/**` that hold a secret.
 - Prompts are never stored or quoted back: `--who` is checked against salted HMAC hashes of capitalized prompt words; drop/done prompts keep only matched rule ids.
 - Known values: secret-named env vars and values from the project's `.env*` files (depth 3) become `[REDACTED:NAME]`.
@@ -94,9 +97,9 @@ None. The only subprocess is local `git`.
 
 ## Results
 
-- Unit: `python3 -m unittest discover -s tests/unit` (63 tests, Python 3.9 and 3.15).
+- Unit: `python3 -m unittest discover -s tests/unit` (68 tests, Python 3.9 and 3.15).
 - E2E: `tests/e2e/run --judge C --jobs 6` runs 20 scenarios as real `claude -p` sessions (Sonnet) in sandboxes outside `$HOME`, then checks files, tool calls, denials and that no secret leaked.
-- Latest full run: 20/20 with the plugin, $1.98 ([`022752Z-C`](tests/e2e/results/2026-12-05T022752Z-C.md)). Previous regression: 40/40 with the plugin, while with an empty plugin all 16 job scenarios fail and only the 3 controls pass ([regression-a0cd38e](docs/experiments/regression-a0cd38e.md)).
+- Latest regression ([regression-db9c7fd](docs/experiments/regression-db9c7fd.md)): 40/40 with the plugin; with an empty plugin 0/16 job scenarios pass (only the 3 controls). 192 planted secrets, 0 hits in files or hook output; 892 hook calls, no errors; `nsit` approval prompts in 3/40 runs.
 - Fresh-judge simulations on unseen projects: [judge-sim-1](docs/reviews/judge-sim-1.md) to [judge-sim-5](docs/reviews/judge-sim-5.md); their failures are fixed and pinned in `test_judge2.py`, `test_judge3.py` and the scenario set.
 
 ## Try these moments

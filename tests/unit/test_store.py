@@ -120,7 +120,7 @@ class StoreTest(unittest.TestCase):
         self.assertIn("- Use yarn: lockfile (", (self.root / "CLAUDE.md").read_text())
         missing = _run(nsit + ["remember", "--text", "Use bun", "--replace", "Use deno"], self.root)
         self.assertEqual((missing.returncode, len(store.active(self.root))), (1, 1))
-        out = _run(nsit + ["remember", "--text", "Use pnpm", "--why", "token is " + TOKEN, "--replace", "* Use yarn"],
+        out = _run(nsit + ["remember", "--text", "Use pnpm", "--why", "pasted " + TOKEN, "--replace", "* Use yarn"],
                    self.root)
         self.assertIn("secret value removed", out.stdout)
         old, new = store.load(self.root)["items"]
@@ -129,6 +129,13 @@ class StoreTest(unittest.TestCase):
         claude_md = (self.root / "CLAUDE.md").read_text()
         self.assertEqual(claude_md, "# P\n<!-- nsit:start -->\n<!-- nsit:end -->\n")
         self.assertNotIn(TOKEN, (self.root / ".claude/nsit/memory.json").read_text())
+
+    def test_credential_sentence_refused_before_scrub(self):
+        value = "9f2c7a1e4b8d06f35a7c2e91d4b06f8a"
+        out = _run([sys.executable, str(SOLUTION / "bin/nsit"), "remember", "--text", f"the DSN is {value}"], self.root)
+        self.assertEqual((out.returncode, store.active(self.root)), (1, []))
+        self.assertIn("record only where it lives", out.stderr)
+        self.assertFalse(any(value in path.read_text() for path in self.root.rglob("*") if path.is_file()))
 
     def cli(self, *argv):
         with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.root)}), \
