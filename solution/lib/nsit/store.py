@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import itertools
 import json
 import os
 import re
@@ -17,22 +18,23 @@ from nsit import redact
 
 JACCARD_SAME = 0.8
 TEXT_MAX = 240
+FILLER = {"the", "a", "an", "all", "please", "always", "just", "for", "to", "in", "on", "of", "we", "our"}
 NEGATION = re.compile(r"\b(?:never|don'?t|do not|no|stop|avoid|instead)\b", re.I)
 LOG_MAX_BYTES = 256_000
 _lock_depth = 0
 
 
 def project_root(cwd: str) -> Path:
-    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd).resolve()
-    chain = [start, *start.parents]
-    top = next((index for index, folder in enumerate(chain) if (folder / ".git").exists()), None)
-    if top is not None or os.environ.get("CLAUDE_PROJECT_DIR"):
-        chain = chain[: (top or 0) + 1]
-    for markers in ((".claude/nsit",), ("CLAUDE.md", ".git")):
-        found = next((folder for folder in chain if any((folder / m).exists() for m in markers)), None)
-        if found:
-            return found
-    return start
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    start = Path(env or cwd).resolve()
+    home = Path.home().resolve()
+    chain = list(itertools.takewhile(lambda folder: folder != home and folder not in home.parents, [start, *start.parents]))
+    found = next((folder for folder in chain if (folder / ".claude" / "nsit").is_dir()), None)
+    if found or env:
+        return found or start
+    top = next((index for index, folder in enumerate(chain) if (folder / ".git").exists()), len(chain))
+    marked = [folder for folder in chain[: top + 1] if (folder / "CLAUDE.md").exists() or (folder / ".git").exists()]
+    return marked[-1] if marked else start
 
 
 def git(root: Path, *args: str, timeout: float = 2, stdin: Optional[str] = None) -> Optional[str]:
@@ -124,12 +126,14 @@ def clip(text: str) -> str:
 
 
 def tokens(text: str) -> set:
-    return set(re.findall(r"[a-z0-9_./-]+", text.lower()))
+    return {word.strip("./-") for word in re.findall(r"[a-z0-9_./-]+", text.lower())} - FILLER - {""}
 
 
 def similar(a: str, b: str) -> bool:
-    ta, tb = tokens(a), tokens(b)
-    return bool(ta | tb) and len(ta & tb) / len(ta | tb) >= JACCARD_SAME
+    small, large = sorted((tokens(a), tokens(b)), key=len)
+    if not large:
+        return False
+    return len(small & large) / len(small | large) >= JACCARD_SAME or (len(small) >= 2 and small <= large)
 
 
 def polarity(text: str) -> set:

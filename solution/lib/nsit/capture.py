@@ -48,6 +48,7 @@ CONDITION_CLAUSE = re.compile(r"\b(?:until|till|unless|once)\b.*", re.I)
 
 
 def nsit_argv(command: str) -> Optional[List[str]]:
+    command = PIPE_FILTER.sub("", command, count=1)
     if not PLAIN_ARG.fullmatch(command):
         return None
     try:
@@ -125,7 +126,7 @@ def _pre_tool_use(event: dict, ctx) -> Optional[dict]:
         if any(_guarded(target, event, ctx) for target in scope.write_targets(command)) and redact.contains_secret(command, str(ctx.root)):
             return deny
         plain = PIPE_FILTER.sub("", command, count=1)
-        argv = nsit_argv(plain)
+        argv = nsit_argv(command)
         if argv is None or not (argv[1] in AUTO_ALLOW or scope.read_only(plain)) or not own_nsit():
             return None
         if redact.contains_secret(command, str(ctx.root)):

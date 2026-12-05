@@ -212,9 +212,10 @@ class ScopeEnforceTest(unittest.TestCase):
                         "git diff --ext-diff"):
             self.assertFalse(scope.read_only(command), command)
         for command in ("cat a.ts; git diff; ls web 2>/dev/null; nsit list", "git ls-files | grep x; git blame a.ts",
-                        "git branch -a", "nsit remember --help"):
+                        "git branch -a", "nsit remember --help", "sed -n 1,5p a.md", "awk '{print $1}' a"):
             self.assertTrue(scope.read_only(command), command)
-        for command in ("git branch -D x", "git grep -O x", "ls > /dev/nullx"):
+        for command in ("git branch -D x", "git grep -O x", "ls > /dev/nullx", "sed 1p a", "sed -n '/x/w out' a", "sed -n 1e a",
+                        "awk -i inplace 1 a", "awk '{print > \"f\"}' a", "awk 'BEGIN{system(\"rm x\")}'", "awk '{getline < \"k\"}'"):
             self.assertFalse(scope.read_only(command), command)
 
 

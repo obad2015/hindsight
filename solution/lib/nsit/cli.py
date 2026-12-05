@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from pathlib import Path
 from typing import List
 
 from nsit import checks, doctor, enforce, expiry, failures, grammar, redact, render, scope, store
@@ -43,6 +44,9 @@ def _remember(root, args) -> int:
     elif not item.get("enforce") and scope.PROHIBIT.search(item["text"]):
         print(f"suggested guard: nsit enforce --item {item['id']} --tool Edit --glob '<path glob>'")
     target = render.target_for(item)
+    if target == "rule_file" and root == Path.home().resolve():
+        print("nsit: the project root is your home folder, where .claude/rules applies to every project; kept in the store only")
+        target = "store_only"
     if target == "store_only":
         store.update(root, item["id"], target=target)
         print(f"remembered {item['id']} in .claude/nsit/memory.json (store only)")

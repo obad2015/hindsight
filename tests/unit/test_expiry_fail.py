@@ -111,6 +111,15 @@ class ExpiryFailTest(unittest.TestCase):
                     self.assertNotIn("stale", self.hook(*event))
                     self.assertEqual("stale" in self.hook("SessionStart", {}, "s9"), bool(expected))
 
+    def test_stale_banner_capped_and_muted(self):
+        self.sh("mkdir src && touch src/a.ts src/b.ts src/c.ts src/d.ts src/e.ts")
+        (self.root / "CLAUDE.md").write_text("".join(f"- See `src/{name}.ts`.\n" for name in "abcde"))
+        self.hook("SessionStart", {}, "s0")
+        self.sh("rm src/*")
+        banners = [json.loads(self.hook("SessionStart", {}, f"s{n}")).get("systemMessage", "") for n in range(1, 5)]
+        self.assertEqual(banners[0].splitlines()[-1], "never-say-it-twice: 2 more")
+        self.assertEqual([len(banner.splitlines()) for banner in banners], [4, 4, 4, 0])
+
     def test_branch_hold_without_own_commits_survives_sessions(self):
         self.sh("git init -q -b main", f"git {' '.join(GIT)} commit -q --allow-empty -m init", "git branch feat")
         store.add(self.root, {"text": "Leave a alone", "until": {"type": "branch_merged", "arg": "feat"}, "target": "store_only"})

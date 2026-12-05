@@ -25,6 +25,7 @@ PM_BUILTINS = {"install", "i", "add", "remove", "rm", "ci", "exec", "dlx", "why"
 MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.%/ -]+?)\s*::?(?!=)", re.M)
 MAKE_INCLUDE = re.compile(r"^-?s?include\s", re.M)
 MOVE_TOOLS = ("mv", "git mv", "rm", "git rm", "rmdir")
+BANNER_LINES, REFLAG_SESSIONS = 3, 3
 
 
 @dataclass
@@ -238,7 +239,7 @@ def _load(root: Path) -> dict:
         data = json.loads((store.nsit_dir(root) / "stale.json").read_text())
     except (OSError, ValueError):
         data = {}
-    return {"paths": data.get("paths", {}), "commands": data.get("commands", [])}
+    return {"paths": data.get("paths", {}), "commands": data.get("commands", []), "flagged": data.get("flagged", {})}
 
 
 def _hint(new: str, ref: Ref, root: Path) -> str:
@@ -299,9 +300,10 @@ def _nudge(lines: List[str]) -> Optional[dict]:
     if not lines:
         return None
     shown = [line.replace(" line ", ":", 1).replace(" which no longer exists", "").rstrip(".") for line in lines]
+    more = [f"{len(shown) - BANNER_LINES} more"] if len(shown) > BANNER_LINES else []
     return {"additionalContext": "never-say-it-twice: stale instruction. " + " ".join(lines)
             + " Update that line now with Edit, in place: change only the stale part, add no new line.",
-            "systemMessage": "\n".join(f"never-say-it-twice: {line}" for line in shown)}
+            "systemMessage": "\n".join(f"never-say-it-twice: {line}" for line in shown[:BANNER_LINES] + more)}
 
 
 def _shown(ctx) -> List[str]:
@@ -309,7 +311,17 @@ def _shown(ctx) -> List[str]:
 
 
 def _on_session_start(event: dict, ctx) -> Optional[dict]:
-    return _nudge(scan(ctx.root, _shown(ctx)))
+    shown = _shown(ctx)
+    muted = [key for key, count in _load(ctx.root)["flagged"].items() if count >= REFLAG_SESSIONS and key not in shown]
+    seen = shown + muted
+    lines = scan(ctx.root, seen)
+    fresh = seen[len(shown) + len(muted):]
+    if fresh:
+        data = _load(ctx.root)
+        data["flagged"].update({key: data["flagged"].get(key, 0) + 1 for key in fresh})
+        store.write_json(store.nsit_dir(ctx.root) / "stale.json", redact.scrub_obj(data, str(ctx.root)))
+    shown += fresh
+    return _nudge(lines)
 
 
 def _moves(command: str, root: Path, cwd: Optional[str]) -> Dict[str, Optional[str]]:

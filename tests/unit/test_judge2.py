@@ -68,6 +68,7 @@ class Judge2Test(unittest.TestCase):
         self.setUp()
         first = store.add(self.root, {"text": "Use named exports", "when": OLD, "hits": 1})
         dup = store.add(self.root, {"text": "Use named exports: x (P, 2026-12-05): y", "when": OLD, "hits": 1,
+                                    "scope": {"paths": ["a/**"], "commands": [], "task": []},
                                     "enforce": [{"tool": "Edit", "match": "a/**", "level": "remind"}]})
         found = doctor.proposals(self.root, {"sessions": 9, "seen": {}})
         self.assertEqual([(p.kind, p.command) for p in found], [("duplicate", f"nsit forget {first['id']}")])

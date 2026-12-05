@@ -137,21 +137,36 @@ class StoreTest(unittest.TestCase):
 
     def test_project_root(self):
         rows = [
-            ("monorepo subfolder", ["repo/.git/", "repo/apps/web/CLAUDE.md", "repo/apps/web/src/"], "repo/apps/web/src", None,
-             "repo/apps/web"),
+            ("monorepo subfolder", ["repo/.git/", "repo/apps/web/CLAUDE.md", "repo/apps/web/src/"], "repo/apps/web/src", None, "repo"),
             ("store beats nearer CLAUDE.md", ["repo/.claude/nsit/", "repo/pkg/CLAUDE.md"], "repo/pkg", None, "repo"),
             ("project dir env wins", ["repo/.git/", "other/"], "repo", "other", "other"),
-            ("env subfolder finds root CLAUDE.md", ["repo/.git/", "repo/CLAUDE.md", "repo/api/"], "repo/api", "repo/api", "repo"),
-            ("env walk stops at git top", ["CLAUDE.md", "repo/.git/", "repo/api/"], "repo/api", "repo/api", "repo"),
+            ("env subfolder without store is the root", ["repo/.git/", "repo/CLAUDE.md", "repo/api/"], "repo/api", "repo/api", "repo/api"),
+            ("no-git subfolder launch", ["p/CLAUDE.md", "p/sub/.claude/nsit/", "p/sub/x/"], "p/sub/x", None, "p/sub"),
+            ("nested repo, cd mod", ["sup/.git/", "sup/.claude/nsit/", "sup/mod/.git", "sup/mod/src/"], "sup/mod/src", None, "sup"),
+            ("dotfiles git home", ["home/.git/", "home/CLAUDE.md", "home/proj/sub/"], "home/proj/sub", None, "home/proj/sub"),
+            ("start is home", ["home/.git/"], "home", None, "home"),
         ]
         for name, paths, cwd, env, expected in rows:
-            with self.subTest(name), mock.patch.dict(os.environ):
+            with self.subTest(name), mock.patch.dict(os.environ, {"HOME": str(self.root / name / "home")}):
                 os.environ.pop("CLAUDE_PROJECT_DIR", None)
                 os.environ.update({"CLAUDE_PROJECT_DIR": str(self.root / name / env)} if env else {})
                 for rel in paths:
                     path = self.root / name / rel
                     path.mkdir(parents=True) if rel.endswith("/") else (path.parent.mkdir(parents=True, exist_ok=True), path.touch())
                 self.assertEqual(store.project_root(str(self.root / name / cwd)), self.root / name / expected)
+
+    def test_home_root_keeps_path_rule_in_store(self):
+        with mock.patch.dict(os.environ, {"HOME": str(self.root)}):
+            self.assertEqual(self.cli("remember", "--text", "Use CSS modules", "--scope-paths", "web/**"), 0)
+        self.assertFalse((self.root / ".claude/rules").exists())
+        self.assertEqual(store.active(self.root)[0]["target"], "store_only")
+
+    def test_similar_ignores_punctuation_and_filler(self):
+        for first, second, same in [("Use pnpm, not npm", "Use pnpm not npm.", True), ("Use pnpm", "Always use pnpm", True),
+                                    ("Use named exports", "Please use named exports in src/", True),
+                                    ("Use the billing gateway", "Use the search gateway", False), ("pnpm", "Use pnpm", False)]:
+            with self.subTest((first, second)):
+                self.assertEqual(store.similar(first, second), same)
 
     def test_rule_file_per_item_follows_rescope(self):
         self.cli("remember", "--text", "Use CSS modules", "--scope-paths", "web/**", "--scope-paths", "{app,lib}/**")
@@ -195,6 +210,27 @@ class StoreTest(unittest.TestCase):
         self.assertRegex((self.root / "CLAUDE.md").read_bytes(), rb"^- Owner: Ren\xe9e ships releases \([^)]*\)\n$")
         self.assertEqual(self.cli("remember", "--text", "Name files in \u65e5\u672c"), 1)
         self.assertEqual(len((self.root / "CLAUDE.md").read_bytes().splitlines()), 1)
+
+
+    def test_replace_encodings(self):
+        bom = b"\xef\xbb\xbf"
+        rows = [
+            ("latin-1 target keeps the replaced rule line", {"CLAUDE.md": b"# Caf\xe9\n", ".claude/rules/r.md": "- Use \u65e5 names\n".encode()},
+             "Use \u65e5\u672c names", "Use \u65e5 names", 1, {"CLAUDE.md": rb"# Caf\xe9\n", ".claude/rules/r.md": "- Use \u65e5 names\n".encode()}),
+            ("mixed file keeps its stray byte", {"CLAUDE.md": "- Ren\u00e9e\n".encode() + b"- x \xff\n- Use npm\n"},
+             "Use pnpm", "Use npm", 0, {"CLAUDE.md": rb"- Ren\xc3\xa9e\n- x \xff\n- Use pnpm \([^)]*\)\n"}),
+            ("bare CR and BOM", {"CLAUDE.md": bom + b"# P\r- Use npm\r"}, "Use pnpm", "Use npm", 0,
+             {"CLAUDE.md": bom + rb"# P\r- Use pnpm \([^)]*\)\r"}),
+        ]
+        for name, files, text, replace, code, expected in rows:
+            with self.subTest(name):
+                self.setUp()
+                for rel, data in files.items():
+                    (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (self.root / rel).write_bytes(data)
+                self.assertEqual(self.cli("remember", "--text", text, "--replace", replace), code)
+                for rel, pattern in expected.items():
+                    self.assertRegex((self.root / rel).read_bytes(), b"^" + pattern + b"$")
 
 
 if __name__ == "__main__":

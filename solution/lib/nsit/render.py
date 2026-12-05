@@ -6,13 +6,15 @@ import stat
 import tempfile
 import unicodedata
 from pathlib import Path
-from typing import List, NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Tuple
 
 from nsit import redact
 
 START, END = "<!-- nsit:start -->", "<!-- nsit:end -->"
 BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 MANAGED_SUFFIX = re.compile(r" \([^()]*, \d{4}-\d\d-\d\d\)$")
+BOM = b"\xef\xbb\xbf"
+ESCAPED = re.compile("[\udc80-\udcff]")
 
 
 class Found(NamedTuple):
@@ -61,36 +63,45 @@ def _rule_file(root: Path, item: dict) -> Path:
     return root / ".claude" / "rules" / f"nsit-{slug + '-' if slug else ''}{item['id']}.md"
 
 
-def _encoding(data: bytes) -> str:
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError:
-        return "latin-1"
-    return "utf-8"
+def _decode(data: bytes) -> Tuple[str, str]:
+    data = data[len(BOM):] if data.startswith(BOM) else data
+    text = data.decode("utf-8", "surrogateescape")
+    if ESCAPED.search(text) and not re.search("[^\x00-\x7f\udc80-\udcff]", text):
+        return data.decode("latin-1"), "latin-1"
+    return text, "utf-8"
 
 
 def read_lines(path: Path) -> List[str]:
     if not path.is_file():
         return []
-    data = path.read_bytes()
-    lines = re.split(r"\r?\n", data.decode(_encoding(data)))
+    lines = re.split(r"\r\n|\r|\n", _decode(path.read_bytes())[0])
     return lines[:-1] if lines[-1] == "" else lines
 
 
-def _write_lines(path: Path, lines: List[str]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+def _encoded(path: Path, lines: List[str]) -> bytes:
     data = path.read_bytes() if path.is_file() else b""
-    newline = "\r\n" if b"\r\n" in data else "\n"
+    text, codec = _decode(data)
+    endings = re.findall(r"\r\n|\r|\n", text)
+    newline = max(("\n", "\r\n", "\r"), key=endings.count)
     try:
-        encoded = (newline.join(lines) + newline).encode(_encoding(data))
+        encoded = (newline.join(lines) + newline).encode(codec, "surrogateescape")
     except UnicodeEncodeError as error:
         raise ValueError(f"{path.name} is Latin-1 and cannot hold {error.object[error.start:error.end]!r}; not written") from None
+    return BOM * data.startswith(BOM) + encoded
+
+
+def _write_bytes(path: Path, encoded: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-nsit-")
     with os.fdopen(fd, "wb") as handle:
         handle.write(encoded)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def _write_lines(path: Path, lines: List[str]) -> None:
+    _write_bytes(path, _encoded(path, lines))
 
 
 def _rewrite(path: Path, lines: List[str]) -> None:
@@ -133,20 +144,22 @@ def place(root: Path, item: dict, replace: Optional[Found] = None) -> Path:
     claude_md = root / "CLAUDE.md"
     target = claude_md if target_for(item) == "claude_md" else _rule_file(root, item)
     lines = read_lines(replace.path) if replace is not None else []
-    if replace is not None and lines[replace.index : replace.index + 1] == [replace.line]:
-        if replace.path == target == claude_md:
-            lines[replace.index] = line
-            _write_lines(target, lines)
-            return target
+    replacing = replace is not None and lines[replace.index : replace.index + 1] == [replace.line]
+    if replacing and replace.path == target == claude_md:
+        lines[replace.index] = line
+        _write_lines(target, lines)
+        return target
+    if target != claude_md:
+        content = ["---", "paths:", *[f'  - "{glob}"' for glob in item["scope"]["paths"]], "---", "", line]
+    else:
+        content = read_lines(target)
+        if line not in content:
+            _add_to_claude_md(content, line)
+    encoded = _encoded(target, content)
+    if replacing:
         del lines[replace.index]
         _rewrite(replace.path, lines)
-    if target != claude_md:
-        _write_lines(target, ["---", "paths:", *[f'  - "{glob}"' for glob in item["scope"]["paths"]], "---", "", line])
-        return target
-    lines = read_lines(target)
-    if line not in lines:
-        _add_to_claude_md(lines, line)
-        _write_lines(target, lines)
+    _write_bytes(target, encoded)
     return target
 
 

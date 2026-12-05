@@ -29,6 +29,8 @@ BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
 DENY_SHOWN = 2
 IN_PLACE = re.compile(r"-(?![MI])[A-Za-z0-9]*i[^\s/]*|--in-place(?:=\S*)?")
 PY_OPEN = re.compile(r"""open\(\s*(['"])(.+?)\1\s*,\s*(?:mode\s*=\s*)?['"][wax]""")
+SED_WRITES = re.compile(r"(?:^|[^A-Za-z\\])[wWe](?![A-Za-z])|/[gpiImM0-9]*[wWe](?![A-Za-z])")
+AWK_WRITES = re.compile(r"[>|]|\bsystem\b|\bgetline\b|^-i|^--inplace")
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
 
 
@@ -181,6 +183,10 @@ def read_only(command: str) -> bool:
         if words[0] == "nsit" and (set(words[1:2]) & NSIT_READ or nsit_help):
             continue
         if words[0] not in READ_ONLY or (words[0] == "find" and {"-exec", "-execdir", "-delete", "-ok"} & set(words)):
+            return False
+        if words[0] == "sed" and ("-n" not in words or any(IN_PLACE.fullmatch(word) or (word[:1] != "-" and SED_WRITES.search(word)) for word in words[1:])):
+            return False
+        if words[0] == "awk" and any(AWK_WRITES.search(word) for word in words[1:]):
             return False
     return not write_targets(command)
 
