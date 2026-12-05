@@ -41,6 +41,7 @@ class Judge3Test(unittest.TestCase):
                 [guard] = store.active(self.root)[0]["enforce"]
                 self.assertTrue(scope.regex_hit(guard["match"], bad))
                 self.assertFalse(scope.regex_hit(guard["match"], good))
+                self.assertTrue(any(scope.regex_hit(guard["match"], part) for part in scope.subcommands(bad + " 2>&1 | tail")))
 
     def test_write_targets(self):
         for command, targets in [
@@ -49,6 +50,8 @@ class Judge3Test(unittest.TestCase):
             ("cd internal/store && echo x >> gen.go", ["internal/store/gen.go"]),
             ("python3 -c \"open('gen.go', 'a').write('x')\"", ["gen.go"]), ("python3 -c \"open('gen.go').read()\"", []),
             ("truncate -s 0 gen.go", ["gen.go"]), ("dd if=/dev/zero of=gen.go", ["gen.go"]),
+            ("perl -Mwarnings -e 'print 1' gen.go", []), ("mv gen.go old/", ["gen.go", "old/"]), ("rm -f gen.go", ["gen.go"]),
+            ("git checkout -- gen.go", ["gen.go"]), ("git restore gen.go", ["gen.go"]), ("sort -o gen.go x", ["gen.go"]),
         ]:
             self.assertEqual(scope.write_targets(command), targets, command)
 
@@ -86,7 +89,7 @@ class Judge3Test(unittest.TestCase):
         self.assertEqual(self.hook("PreToolUse", forget), {})
         self.hook("UserPromptSubmit", {"prompt": "Forget what I said about the pool size."})
         self.assertEqual(self.hook("PreToolUse", forget), {})
-        self.hook("UserPromptSubmit", {"prompt": "Forget what I said about -count=1."})
+        self.hook("UserPromptSubmit", {"prompt": "Forget what I said about go test -count=1."})
         self.assertEqual(self.hook("PreToolUse", forget)["permissionDecision"], "allow")
         doctor_call = {"tool_name": "Bash", "tool_input": {"command": "nsit doctor"}}
         self.assertEqual(self.hook("PreToolUse", doctor_call)["permissionDecision"], "allow")

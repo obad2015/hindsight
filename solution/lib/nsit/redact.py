@@ -61,6 +61,8 @@ def _letters(match: "re.Match[str]") -> str:
 
 def _bare_letters(match: "re.Match[str]") -> str:
     value = match.group(2)
+    if (value.isalpha() and len(value) < 12) or not re.search(r"[A-Za-z]", value):
+        return match.group(0)
     vowels = sum(letter in "aeiou" for letter in value.lower())
     random = re.search(r"[^aeiou]{5}", value.lower()) or vowels * 5 < len(value) or re.search(r"[a-z][A-Z]", value)
     return _letters(match) if random and not value.lower().endswith(WORD_ENDINGS) else match.group(0)
@@ -101,7 +103,7 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
             r"(?i)(\b" + LETTER_NAMES + r"(?:\s+is|\s*[:=])\s*)([A-Za-z]{8,})(?![\w-])(?!\s+(?:via|by|from|in|through)\b)",
             _letters,
         ),
-        (r"(?i)(\b(?:pass|password|passwd|passphrase)\s+)([A-Za-z]{12,})(?![\w-])", _bare_letters),
+        (r"(?i)(\b(?:pass|password|passwd|passphrase)\s+)([A-Za-z0-9!@#$%^&*]{8,})(?![\w-])", _bare_letters),
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
     )
 )

@@ -11,10 +11,12 @@ from typing import Optional
 
 from nsit import capture, expiry, grammar, redact, render, scope, store
 
-LIFT = re.compile(r"(?i)\b(?:relax|lift|unblock|allow|forget|remove the rule)")
+LIFT = re.compile(r"(?i)(?<!n't )(?<!n’t )(?<!\bnot )(?<!\bnever )(?<!\bdont )\b(?:forget|drop|remove|retract|relax|lift|unblock|scrap)\b"
+                  r"(?:\W+\w+){0,6}?\W+(?:rules?|what\s+i\s+said|about)\b")
 USER_LIFT = "user_asked_lift"
 LIFT_FILLER = {"what", "said", "about", "that", "this", "with", "you", "your", "the", "and", "for", "rule", "rules", "use",
-               "always", "never", "not", "don", "please", "forget", "relax", "lift", "remove", "allow", "when", "from"}
+               "always", "never", "not", "don", "please", "forget", "relax", "lift", "remove", "allow", "when", "from",
+               "drop", "retract", "scrap", "unblock"}
 USER_DONE = "user_said_done"
 TOUCHED = "rules_touched"
 PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
@@ -39,7 +41,8 @@ def suggest_matchers(text: str, paths: list) -> list:
     for glob in paths:
         stem = re.sub(r"/?[*?{].*$", "", glob)
         base = stem.rsplit("/", 1)[-1]
-        if stem and (stem in text or ("." in base and re.search(rf"(?<![\w.]){re.escape(base)}\b", text))):
+        stem_named = re.search(rf"(?<![\w-]){re.escape(stem)}(?![\w-])", text)
+        if stem and (stem_named or ("." in base and re.search(rf"(?<![\w.]){re.escape(base)}\b", text))):
             named.append({"tool": "Edit", "match": glob, "level": "remind"})
     return named
 
@@ -81,38 +84,48 @@ def _lifts(args, item: dict) -> bool:
     return args.level != "block" and (named or bool(args.rule) and args.rule.lower() in item["text"].lower())
 
 
-def _lift_attempt(command: str, items: list) -> bool:
+def _lift_attempt(command: str, items: list) -> list:
     blocked = [item for item in items if _blocking(item)]
+    lifted = []
     for words in scope.command_words(command):
         start = next((i + 1 for i, word in enumerate(words) if word == "nsit" or word.endswith("/nsit")), len(words))
         verb = words[start] if start < len(words) else ""
         args = _parse(words[start:]) if verb in ("expire", "enforce", "forget", "relax") else None
-        if args and any(_lifts(args, item) for item in blocked):
-            return True
-    return False
+        if args:
+            lifted += [item for item in blocked if _lifts(args, item)]
+    return lifted
 
 
 def _done_names(item: dict, text: str = "") -> set:
     arg = ((item.get("until") or {}).get("arg") or "").lower()
     paths = " ".join(re.sub(r"[*?].*", "", glob) for glob in item["scope"].get("paths", []))
-    words = set(re.findall(r"[a-z0-9]{3,}", f"{arg} {paths} {text}".lower())) | {w.strip(".,") for w in arg.split() if re.search(r"\d", w)}
-    return words - expiry.FILLER - LIFT_FILLER - {"src", "lib", "app", ""}
+    words = set(re.findall(r"[a-z0-9]{3,}", f"{arg} {paths} {text}".lower()))
+    versions = {word.strip(".,") for word in arg.split() if re.search(r"\d", word)}
+    return (words | versions) - expiry.FILLER - LIFT_FILLER - {"src", "lib", "app", ""}
 
 
 def _said(sentence: str) -> set:
     return set(re.findall(r"[a-z0-9]+", sentence.lower())) | {word.strip(".,;:!?'\"`") for word in sentence.lower().split()}
 
 
+def _shared(item: dict, sentence: str) -> int:
+    said = _said(sentence)
+    return 2 if item["id"] in said else len(_done_names(item, item["text"]) & said)
+
+
 def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
     command = (event.get("tool_input") or {}).get("command") or ""
     active = [i for i in ctx.memory["items"] if i["status"] == "active"]
-    lift = _lift_attempt(command, active)
-    if lift and not ctx.state.get(USER_LIFT):
+    asked = str(ctx.state.get(USER_LIFT) or "")
+    lifted = _lift_attempt(command, active)
+    if lifted and all(_shared(item, asked) for item in lifted):
+        return None
+    if lifted:
         return {"permissionDecision": "deny", "permissionDecisionReason": "never-say-it-twice: only the user can lift a rule."}
     argv = shlex.split(command) if LITERAL_ARGS.fullmatch(command) else []
     if argv[:1] != ["nsit"] or not capture.own_nsit() or redact.contains_secret(command, str(ctx.root)):
         return None
-    if argv[1:2] == ["enforce"] and not lift:
+    if argv[1:2] == ["enforce"]:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: adding a guard"}
     if argv[1:2] == ["expire"] and argv[2:] in [[made] for made in ctx.state.get(capture.CREATED, [])]:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: undoing its own new rule"}
@@ -121,9 +134,9 @@ def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
     if argv[1:2] in (["expire"], ["forget"]) and argv[2:] in temporary:
         ctx.state.pop(USER_DONE)
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: the user said it is done"}
-    asked = _said(str(ctx.state.get(USER_LIFT) or ""))
-    named = [[i["id"]] for i in active if _done_names(i, i["text"]) & asked]
+    named = [[i["id"]] for i in active if not _blocking(i) and _shared(i, asked) >= 2]
     if argv[1:2] in (["expire"], ["forget"]) and argv[2:] in named:
+        ctx.state.pop(USER_LIFT)
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: the user asked to drop it"}
     return None
 

@@ -95,9 +95,9 @@ def _rot_proposals(root: Path, everything: List[dict], active: List[dict]) -> Li
             regexes = [m["match"] for m in scope.guards(item) if m["tool"] == "Bash"]
             if any(scope.regex_hit(regex, part) for regex in regexes for part in scope.subcommands(good)):
                 relearn = f"nsit forget {item['id']}, then nsit learn --bad {shlex.quote(bad)} --good {shlex.quote(good)}"
+                narrow = f"narrow the guard: nsit enforce --item {item['id']} --tool Bash --regex '<regex that skips {good}>'"
                 found.append(Proposal("guard", f"rule {item['id']} guards against the working command `{good}`: {item['text']}",
-                                      relearn if item is lesson else f"narrow the guard: nsit enforce --item {item['id']} --tool Bash "
-                                      f"--regex '<regex that skips {good}>'"))
+                                      relearn if item is lesson else narrow))
     by_id = {item["id"]: item for item in active}
     for old in everything:
         new = by_id.get(old.get("superseded_by") or "")

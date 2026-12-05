@@ -79,7 +79,8 @@ CASES = [
     ("ping before touching is context, not a guard", PING, [
         ("s1", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana"), ("s2", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:"),
         ("s3", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana"),
-        ("s4", tool("Bash", command="go test ./src/billing/..."), "ctx:Ping Dana"),
+        ("s4", tool("Bash", command="go test ./src/billing/..."), "deny:Ping Dana"),
+        ("s6", tool("Bash", command="cat src/billing/a.ts"), "ctx:Ping Dana"),
         ("s5", tool("Bash", command="cd src/billing && echo x >> a.ts"), "deny:Ping Dana")]),
     ("hold guards edits; expire allowed only after done", HOLD, [
         ("s1", tool("Edit", file_path="ROOT/src/notify/a.py"), "deny:Re-run"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
@@ -95,7 +96,14 @@ CASES = [
         ("s1", tool("Bash", command="nsit enforce --item x --tool Edit --match 'src/gen/**'"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item ITEM --tool Edit --level remind --why 'unblocked by review'"), "deny:only the user"),
         ("s1", tool("Bash", command="nsit enforce --item ITEM --tool Edit --glob 'src/gen/**' --level block"), "allow:adding a guard"),
-        ("s1", prompt("ok, relax the gen rule"), ""), ("s1", tool("Bash", command="nsit relax ITEM"), "")]),
+        ("s1", prompt("Don't forget the gen rule"), ""), ("s1", tool("Bash", command="nsit relax ITEM"), "deny:only the user"),
+        ("s1", prompt("ok, relax the gen rule"), ""), ("s1", tool("Bash", command="nsit relax ITEM"), ""),
+        ("s1", tool("Bash", command="nsit forget ITEM"), "")]),
+    ("user lift auto-allows a named non-blocking rule once", HOLD, [
+        ("s1", prompt("Forget what I said about notify."), ""), ("s1", tool("Bash", command="nsit forget ITEM"), ""),
+        ("s1", prompt("Lift the notify email templates code."), ""), ("s1", tool("Bash", command="nsit forget ITEM"), ""),
+        ("s1", prompt("Drop the rule about src/notify email templates."), ""),
+        ("s1", tool("Bash", command="nsit forget ITEM"), "allow:asked to drop it"), ("s1", tool("Bash", command="nsit forget ITEM"), "")]),
     ("expire of a rule made this session", HOLD, [
         ("s1", ("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "nsit remember --text x"},
                                 "tool_response": {"stdout": "remembered ITEM in .claude/nsit/memory.json (store only)"}}), ""),
@@ -103,7 +111,8 @@ CASES = [
     ("bash wrappers, nesting and file writes", GUARDS, [
         (f"s{n}", tool("Bash", command=command), "deny:No rm -rf") for n, command in enumerate([
             "ls\nrm -rf b", "echo `rm -rf b`", "bash -c 'rm -rf b'", "sudo env X=1 rm -rf b", 'echo "$(rm -rf b)"',
-            "sed -i s/a/b/ src/gen/x.ts", "echo x >> src/gen/y.ts", "cp a.ts src/gen/b.ts"])] + [
+            "sed -i s/a/b/ src/gen/x.ts", "echo x >> src/gen/y.ts", "cp a.ts src/gen/b.ts", "mv src/gen/a.ts old/",
+            "git checkout -- src/gen/a.ts"])] + [
         ("s9", tool("Bash", command="cat src/gen/x.ts"), "")]),
     ("bash regex per subcommand, quotes respected", RM, [
         ("s1", tool("Bash", command="echo 'a && rm -rf b'"), ""), ("s1", tool("Bash", command="cd x && rm -rf b"), "deny:No rm -rf")]),
@@ -187,6 +196,7 @@ class ScopeEnforceTest(unittest.TestCase):
                             ("Don't edit the client, change `templates/api.tmpl` instead", None),
                             ("Never touch e.g. the lockfile", None), ("Never write commits freely, see docs/git.md", None)]:
             self.assertEqual((enforce.suggest_matchers(text, []) or [{}])[0].get("match"), match, text)
+        self.assertEqual(enforce.suggest_matchers("Never edit the application code", ["app/**"]), [])
         for text, hold in [("Leave internal/store/legacy.go alone until v2.0 is tagged", True),
                            ("Leave web.old/ alone", True), ("Leave it. Ship it alone", False)]:
             self.assertEqual(bool(scope.HOLD.search(text)), hold, text)

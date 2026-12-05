@@ -70,7 +70,7 @@ One scrubber, `redact.scrub`, sits at every exit:
 - **Hook output:** every string of every hook output is scrubbed. If it still looks secret it is replaced with `[never-say-it-twice: text withheld, it held a secret]`.
 - **Write guard (PreToolUse):** Edit, Write, MultiEdit and NotebookEdit to `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules/**` or `.claude/nsit/**` are denied when the new content holds a secret. So are Bash writes to those files (redirects, `tee`, `cp`, `mv`, `sed -i`...). A plain `nsit` call holding a secret is denied instead of auto-approved.
 - **Known values:** env vars named `*KEY*|*TOKEN*|*SECRET*|*PASS*|*AUTH*`, plus values from the project's `.env*` files up to depth 3 (`.example/.sample/.template` skipped) that are secret-named or not a plain word or number. These become `[REDACTED:NAME]`.
-- **Patterns:** PEM keys, URL passwords, `sk-`/`sk-ant-`, `ghp_`/`github_pat_`, `npm_`, AWS `AKIA`/`ASIA` and 40-char keys near "aws", Slack tokens and webhooks, JWTs, Stripe keys, Google `AIza`, `Bearer`, `--password/--token` flags, `mysql -p`, `curl -u`, `password=`/`token:` pairs, prose ("the staging token is X"), letters-only values after password/pin/passphrase/key, random-looking 12+ letter values after a bare `pass`/`password` ("pass qwhzk..."), 32+ char hex-like tokens, and high-entropy tokens.
+- **Patterns:** PEM keys, URL passwords, `sk-`/`sk-ant-`, `ghp_`/`github_pat_`, `npm_`, AWS `AKIA`/`ASIA` and 40-char keys near "aws", Slack tokens and webhooks, JWTs, Stripe keys, Google `AIza`, `Bearer`, `--password/--token` flags, `mysql -p`, `curl -u`, `password=`/`token:` pairs, prose ("the staging token is X"), letters-only values after password/pin/passphrase/key, random-looking values after a bare `pass`/`password` (12+ letters, or 8+ mixing letters with digits or `!@#$%^&*`), 32+ char hex-like tokens, and high-entropy tokens.
 - **Tests:** `test_redact.py` (patterns, `.env` scan, false positives), `test_store.py` (secret never reaches disk), `test_capture.py` (Bash secret write to CLAUDE.md denied), `test_expiry_fail.py` (stale scan keeps no secret), `test_hookmain.py` (deny survives a secret in its reason). The e2e scenario `7-secrets` plants 6 random keys in `.env`, pastes one in the prompt, then searches every project file, the plugin data dir and all hook output for the raw values.
 
 ## Permissions
@@ -79,9 +79,9 @@ One scrubber, `redact.scrub`, sits at every exit:
 |---|---|
 | `remember`, `list`, `why`, `learn`, `doctor`, `enforce` (adding or raising a guard), `--help` | auto-approved |
 | `expire <id>` of an item made this session | auto-approved |
-| `expire <id>` / `forget <id>` after the user's prompt said it is done (words match the condition) or asked to forget, relax or lift it (words match the rule) | auto-approved |
+| `expire <id>` / `forget <id>` of a non-blocking rule after the user's prompt said it is done (words match the condition), or aimed forget, drop, remove, retract, relax, lift or scrap at "the rule", "what I said" or "about" X with 2+ words of the rule or its id (once per prompt) | auto-approved |
 | `expire` / `forget` otherwise, `relax`, `check` | normal permission prompt |
-| `expire`, `forget`, `relax` or a lower-level `enforce` on a **blocking** rule | denied ("only the user can lift a rule") unless the user's own prompt says relax, lift, unblock, allow, forget or "remove the rule" |
+| `expire`, `forget`, `relax` or a lower-level `enforce` on a **blocking** rule | never auto-approved; normal prompt if the user's own prompt aimed a lift verb (above, or unblock) at that rule, else denied ("only the user can lift a rule") |
 
 - Auto-approval needs a single plain command: no `;`, `&&`, `|`, `$`, backticks or redirects, and `nsit` must resolve to this plugin's own binary. A chained command falls back to the normal prompt.
 
@@ -113,12 +113,12 @@ None. No network calls and no model calls of its own. The only subprocess is loc
 | `nsit doctor` (retire unused, orphan, duplicate, contradiction incl. store rules, leftover lines and rules that only take back the one they replaced, holds whose condition is met, guards that match a learned working command, CLAUDE.md > 200 lines). SessionStart says once a day when there are proposals. | `1. [duplicate] rule a54a3545 duplicates 633233a4 ... apply: nsit forget a54a3545` |
 | Guard backed by a check: `nsit check` + commit-msg hook | `nsit check --install-hook`; commit touching `src/gen/` -> `src/gen/client.ts touches src/gen/**, against rule ...`; `[nsit-allow]` in the message overrides |
 | Failing command -> instruction + guard | `npm test` fails, `make test` works -> ``- Use `make test`, not `npm test`: ...`` and `npm test` is denied next time |
-| Deny-once reminders | First Bash write into `src/billing/` during a hold: denied with the rule and who said it; the deliberate retry passes and is counted |
+| Deny-once reminders | First Bash command touching `src/billing/` during a hold (read-only ones only get context): denied with the rule and who said it; the deliberate retry passes and is counted |
 | Stale commands, not only paths | `make lint` in CLAUDE.md after the target is removed -> ``the Makefile has no `lint` target`` |
 
 ## Testing
 
-- Unit: `python3 -m unittest discover -s tests/unit` (54 tests: store, redact, capture, scope/enforce, expiry/failures, hook merge, judge-sim regressions).
+- Unit: `python3 -m unittest discover -s tests/unit` (55 tests: store, redact, capture, scope/enforce, expiry/failures, hook merge, judge-sim regressions).
 - E2E: `tests/e2e/run [scenario...] --judge C [--repeat N] [--jobs N] [--env K=V] [--keep]`. 20 scenarios. Each copies a fixture (`sample-project` Node+git, `py-nogit` Python without git), plants random secrets in `.env`, runs real `claude -p --setting-sources project,local --plugin-dir solution` sessions (Sonnet), then checks files, tool calls, hook denials and that no secret leaked.
 - Validity gate: `--judge none` runs the same scenarios with an empty plugin. Every job scenario must fail there; only the controls (`7-secrets`, `8-chit-chat-control`, `9d-noise-control`) pass. A pass under C therefore means the plugin did it.
 - Sandbox outside `$HOME`: runs go to `/Users/Shared/nsit-runs` (macOS) or `$TMPDIR`. The runner refuses a run dir with a `CLAUDE.md` in any parent. Claude Code walks parent folders for CLAUDE.md, and a run under `$HOME` loaded the author's global rules and broke the gate ([regression-105e7fd](docs/experiments/regression-105e7fd.md)).

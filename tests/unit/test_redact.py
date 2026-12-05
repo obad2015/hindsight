@@ -42,6 +42,7 @@ SECRETS = [
     ("letters_passphrase", "passphrase: " + "correcthorse" + "batterystaple", "correcthorsebatterystaple"),
     ("auth_header", 'curl -H "Authorization: token ' + "pumpkin42" + '" x', "pumpkin42"),
     ("bare_pass", "db user app, pass " + LETTERS + ", host h", LETTERS),
+    ("bare_pass_mixed", "db user app, pass " + "hunter2xk!" + " host h", "hunter2xk!"),
 ]
 
 READABLE = [
@@ -50,6 +51,7 @@ READABLE = [
     "call getUserProfileByIdentifier2024 first",
     "author: Jane, max_tokens: 1000",
     "pass straightforward args; the password configuration lives in vault",
+    "check the password strength, pass 12345678 rows",
     "the auth service is deprecated, use sso",
     "Do not log the token to stdout",
     "the token is short-lived, refresh it",

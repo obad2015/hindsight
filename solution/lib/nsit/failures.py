@@ -68,7 +68,7 @@ def bad_regex(bad: str, end: str = r"(?:\s|$)") -> str:
 
 
 def _guard_for(bad: str, good: str) -> Optional[dict]:
-    for regex in (bad_regex(bad), bad_regex(bad, r"\s*$")):
+    for regex in (bad_regex(bad), bad_regex(bad, r"(?:\s+\d*>.*)?\s*$")):
         if not any(scope.regex_hit(regex, part) for part in scope.subcommands(good)):
             return {"tool": "Bash", "match": regex, "level": "remind"}
     return None

@@ -27,7 +27,7 @@ SURE_PATH = re.compile(
 HOLD = re.compile(PROHIBIT.pattern + r"\b|\b(?:leave\b(?:[^.]|\.(?=\w))*\balone|hold off|hands off|(?:ping|ask)\b(?:[^.]|\.(?=\w))*\bbefore touching)\b", re.I)
 BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
 DENY_SHOWN = 2
-IN_PLACE = re.compile(r"-[A-Za-z0-9]*i[^\s/]*|--in-place(?:=\S*)?")
+IN_PLACE = re.compile(r"-(?![MI])[A-Za-z0-9]*i[^\s/]*|--in-place(?:=\S*)?")
 PY_OPEN = re.compile(r"""open\(\s*(['"])(.+?)\1\s*,\s*(?:mode\s*=\s*)?['"][wax]""")
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
 
@@ -148,10 +148,15 @@ def write_targets(command: str) -> List[str]:
         name = words[0] if words else ""
         if name == "cd":
             folder = os.path.join(folder, args[0]) if args else ""
-        elif name in ("cp", "mv", "install", "ln") and args:
+        elif name in ("cp", "install", "ln") and args:
             found.append(args[-1])
-        elif name in ("tee", "touch"):
+        elif name in ("tee", "touch", "mv", "rm"):
             found += args
+        elif name == "git" and args[:1] in (["checkout"], ["restore"]):
+            found += args[1:]
+        elif name == "sort":
+            found += [word[2:] or next(iter(words[index + 1:]), "") for index, word in enumerate(words) if word.startswith("-o")]
+            found += [word.split("=", 1)[1] for word in words if word.startswith("--output=")]
         elif name == "truncate":
             found += [word for index, word in enumerate(words[1:], 1) if word[:1] != "-" and words[index - 1] not in ("-s", "-r")]
         elif name == "dd":
@@ -252,7 +257,8 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
     lands_late = tool == "Bash" or new_file
     reading = tool == "Read" or (tool == "Bash" and read_only(command))
     paths = _touched_paths(event, ctx.root)
-    targets = [rel for rel in (rel_path(ctx.root, event.get("cwd"), target) for target in write_targets(command)) if rel] if tool == "Bash" else paths
+    written = (rel_path(ctx.root, event.get("cwd"), target) for target in write_targets(command))
+    targets = [rel for rel in written if rel] if tool == "Bash" else paths
     hits, holds = [], []
     for item in _active(ctx):
         where = item["scope"]
@@ -262,17 +268,19 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         by_path = any(glob_match(glob, rel) for glob in where.get("paths", []) for rel in {*paths, *targets})
         if (by_command or by_path) and first_time(ctx.state, item["id"]):
             hits.append(item)
-            writes = any(glob_match(glob, rel) for glob in where.get("paths", []) for rel in targets)
-            if writes and (item.get("until") or HOLD.search(item["text"])):
+            if by_path and (item.get("until") or HOLD.search(item["text"])):
                 holds.append(item)
     if not hits:
         return None
     _stamp(ctx.root, hits)
-    notes = [i for i in hits if i not in holds] if lands_late and not reading else hits
-    context = {"additionalContext": "never-say-it-twice, applies here:\n" + "\n".join(f"- {render.describe(i)}" for i in notes)}
+    denies = lands_late and not reading
+    notes = [i for i in hits if i not in holds] if denies else hits
+    lines = "\n".join(f"- {render.describe(i)}" for i in notes)
+    context = {"additionalContext": f"never-say-it-twice, applies here:\n{lines}"}
     if notes == hits:
         return context
-    reason = deny_text([deny_reason(i) for i in holds], paths[0] if paths else "<path>")
+    target = paths[0] if paths else "<path>"
+    reason = deny_text([deny_reason(i) for i in holds], target)
     return {"permissionDecision": "deny", "permissionDecisionReason": reason, **(context if notes else {})}
 
 
