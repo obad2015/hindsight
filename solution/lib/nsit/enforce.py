@@ -13,6 +13,8 @@ from nsit import capture, expiry, grammar, redact, render, scope, store
 
 LIFT = re.compile(r"(?i)\b(?:relax|lift|unblock|allow|forget|remove the rule)")
 USER_LIFT = "user_asked_lift"
+LIFT_FILLER = {"what", "said", "about", "that", "this", "with", "you", "your", "the", "and", "for", "rule", "rules", "use",
+               "always", "never", "not", "don", "please", "forget", "relax", "lift", "remove", "allow", "when", "from"}
 USER_DONE = "user_said_done"
 TOUCHED = "rules_touched"
 PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
@@ -27,9 +29,19 @@ def _every_file(pattern: str) -> Optional[str]:
     return None
 
 
-def suggest_matcher(text: str) -> Optional[dict]:
+def suggest_matchers(text: str, paths: list) -> list:
     found = scope.SURE_PATH.search(text)
-    return {"tool": "Edit", "match": found.group("path").rstrip("."), "level": "remind"} if found else None
+    if found:
+        return [{"tool": "Edit", "match": found.group("path").rstrip("."), "level": "remind"}]
+    if not scope.PROHIBIT.search(text):
+        return []
+    named = []
+    for glob in paths:
+        stem = re.sub(r"/?[*?{].*$", "", glob)
+        base = stem.rsplit("/", 1)[-1]
+        if stem and (stem in text or ("." in base and re.search(rf"(?<![\w.]){re.escape(base)}\b", text))):
+            named.append({"tool": "Edit", "match": glob, "level": "remind"})
+    return named
 
 
 def _hits(matcher: dict, root: Path, event: dict) -> bool:
@@ -80,10 +92,15 @@ def _lift_attempt(command: str, items: list) -> bool:
     return False
 
 
-def _done_names(item: dict) -> set:
+def _done_names(item: dict, text: str = "") -> set:
+    arg = ((item.get("until") or {}).get("arg") or "").lower()
     paths = " ".join(re.sub(r"[*?].*", "", glob) for glob in item["scope"].get("paths", []))
-    words = set(re.findall(r"[a-z0-9]{3,}", f"{(item.get('until') or {}).get('arg') or ''} {paths}".lower()))
-    return words - expiry.FILLER - {"src", "lib", "app"}
+    words = set(re.findall(r"[a-z0-9]{3,}", f"{arg} {paths} {text}".lower())) | {w.strip(".,") for w in arg.split() if re.search(r"\d", w)}
+    return words - expiry.FILLER - LIFT_FILLER - {"src", "lib", "app", ""}
+
+
+def _said(sentence: str) -> set:
+    return set(re.findall(r"[a-z0-9]+", sentence.lower())) | {word.strip(".,;:!?'\"`") for word in sentence.lower().split()}
 
 
 def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
@@ -99,11 +116,15 @@ def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: adding a guard"}
     if argv[1:2] == ["expire"] and argv[2:] in [[made] for made in ctx.state.get(capture.CREATED, [])]:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: undoing its own new rule"}
-    said = set(re.findall(r"[a-z0-9]+", str(ctx.state.get(USER_DONE) or "").lower()))
+    said = _said(str(ctx.state.get(USER_DONE) or ""))
     temporary = [[i["id"]] for i in active if i.get("until") and not _blocking(i) and _done_names(i) & said]
-    if argv[1:2] == ["expire"] and argv[2:] in temporary:
+    if argv[1:2] in (["expire"], ["forget"]) and argv[2:] in temporary:
         ctx.state.pop(USER_DONE)
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: the user said it is done"}
+    asked = _said(str(ctx.state.get(USER_LIFT) or ""))
+    named = [[i["id"]] for i in active if _done_names(i, i["text"]) & asked]
+    if argv[1:2] in (["expire"], ["forget"]) and argv[2:] in named:
+        return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: the user asked to drop it"}
     return None
 
 
@@ -153,7 +174,9 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
 
 def _on_prompt(event: dict, ctx) -> Optional[dict]:
     prompt = event.get("prompt") or ""
-    for key, said in ((USER_LIFT, bool(LIFT.search(prompt))), (USER_DONE, capture.done_sentence(capture.sentences_of(prompt)))):
+    sentences = capture.sentences_of(prompt)
+    lift = next((sentence for sentence in sentences if LIFT.search(sentence)), "")
+    for key, said in ((USER_LIFT, lift), (USER_DONE, capture.done_sentence(sentences))):
         if said:
             ctx.state[key] = said
         else:

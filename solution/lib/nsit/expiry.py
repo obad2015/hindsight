@@ -4,7 +4,7 @@ import re
 import time
 from datetime import date
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from nsit import render, store
 
@@ -57,15 +57,28 @@ def branch_status(root: Path, wanted: str, branch_only: bool, since: str) -> Opt
     return {}
 
 
-def _cached_branch(root: Path, state: dict, wanted: str, since: str, branch_only: bool) -> Optional[dict]:
+def tag_status(root: Path, arg: str, manual: bool) -> Optional[str]:
+    if store.git(root, "rev-parse", "--git-dir") is None:
+        return None
+    if manual and not re.search(r"(?i)\btag", arg):
+        return ""
+    names = [name.strip(".,") for name in arg.split()]
+    found = next((name for name in names if name and store.git(root, "rev-parse", "-q", "--verify", f"refs/tags/{name}")), None)
+    return f"tag {found} exists" if found else ""
+
+
+def _cached(state: dict, key: str, compute: Callable[[], object]):
     cache = state.setdefault("git_cache", {})
-    key = f"v2:{branch_only}:{wanted}"
     hit = cache.get(key)
     if hit and time.time() - hit[0] < GIT_CACHE_S:
         return hit[1]
-    result = branch_status(root, wanted, branch_only, since)
+    result = compute()
     cache[key] = [time.time(), result]
     return result
+
+
+def _cached_branch(root: Path, state: dict, wanted: str, since: str, branch_only: bool) -> Optional[dict]:
+    return _cached(state, f"v2:{branch_only}:{wanted}", lambda: branch_status(root, wanted, branch_only, since))
 
 
 def _branch_met(until: dict, status: Optional[dict]) -> Optional[str]:
@@ -91,6 +104,10 @@ def condition_met(root: Path, until: dict, state: dict, since: str = "") -> Opti
         return f"{arg} is gone" if arg and not (root / arg).exists() else ""
     if kind == "branch_merged":
         return _branch_met(until, _cached_branch(root, state, arg, since, False))
+    if kind in ("tag_exists", "manual") and arg:
+        tag = _cached(state, f"tag:{kind}:{arg}", lambda: tag_status(root, arg, kind == "manual"))
+        if tag or kind == "tag_exists":
+            return tag
     return _branch_met(until, _cached_branch(root, state, arg, since, True)) or "" if kind == "manual" and arg else ""
 
 

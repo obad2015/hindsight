@@ -21,6 +21,7 @@ COMMON_WORDS = {
     "configured", "encrypted", "hardcoded", "somewhere", "elsewhere", "different", "unchanged", "separate", "temporary",
     "documented", "something", "personal", "important", "supposed", "expiring", "disabled", "readonly",
 }
+WORD_ENDINGS = ("tion", "tions", "ment", "ments", "ness", "able", "ible", "ity", "ance", "ence", "ings", "ized", "ised", "ers")
 QUOTED = r"\"[^\"\n]*\"|'[^'\n]*'"
 PLACEHOLDER = re.compile(r"(?i)<[^<>]*>?|\$\{?\w+\}?|\.{3,}|\*{3,}|x{3,}|changeme|your[-_][\w-]+")
 ENV_SKIP_DIRS = {"node_modules", ".git"}
@@ -58,6 +59,13 @@ def _letters(match: "re.Match[str]") -> str:
     return _redact_value(match.group(1), match.group(2))
 
 
+def _bare_letters(match: "re.Match[str]") -> str:
+    value = match.group(2)
+    vowels = sum(letter in "aeiou" for letter in value.lower())
+    random = re.search(r"[^aeiou]{5}", value.lower()) or vowels * 5 < len(value) or re.search(r"[a-z][A-Z]", value)
+    return _letters(match) if random and not value.lower().endswith(WORD_ENDINGS) else match.group(0)
+
+
 def _always(match: "re.Match[str]") -> str:
     return _redact_value(match.group(1), match.group(2))
 
@@ -93,6 +101,7 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
             r"(?i)(\b" + LETTER_NAMES + r"(?:\s+is|\s*[:=])\s*)([A-Za-z]{8,})(?![\w-])(?!\s+(?:via|by|from|in|through)\b)",
             _letters,
         ),
+        (r"(?i)(\b(?:pass|password|passwd|passphrase)\s+)([A-Za-z]{12,})(?![\w-])", _bare_letters),
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
     )
 )

@@ -38,6 +38,17 @@ def bare(line: str) -> str:
     return MANAGED_SUFFIX.sub("", BULLET.sub("", line).strip()).strip()
 
 
+def dropped(old_line: str, new_text: str) -> List[str]:
+    clauses = [part.strip() for part in re.split(r";\s+|(?<=[.!?])\s+", bare(old_line)) if part.strip()]
+    kept = set(re.findall(r"[a-z0-9_-]{3,}", new_text.lower()))
+    lost = []
+    for clause in clauses if len(clauses) > 1 else ():
+        words = set(re.findall(r"[a-z0-9_-]{3,}", clause.lower())) - {"and", "with", "the", "for", "use", "not"}
+        if len(words & kept) * 2 < len(words):
+            lost.append(clause)
+    return lost
+
+
 def target_for(item: dict) -> str:
     if item.get("until") or item["scope"]["task"]:
         return "store_only"

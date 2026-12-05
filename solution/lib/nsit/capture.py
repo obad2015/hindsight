@@ -11,7 +11,7 @@ from nsit import grammar, redact, render, scope, store
 
 REMEMBER = (
     'nsit remember --text "<rule>" --why "<their reason>" [--scope-paths "<glob>"] '
-    "[--until-type date|branch_merged|path_exists|path_absent|manual --until-arg \"<value>\"] "
+    "[--until-type date|branch_merged|path_exists|path_absent|tag_exists|manual --until-arg \"<value>\"] "
     '[--replace "<exact conflicting line>"]'
 )
 ALONE = "Run each nsit command on its own, not chained with ; && or $(...), and single-quote text with backticks."
@@ -26,7 +26,7 @@ MAX_BRIEF_ITEMS = 8
 SECRET_REASON = "this would store a secret in project memory; record only the variable name/location"
 GUARDED_NAMES = ("claude.md", "claude.local.md", "agents.md")
 GUARDED_DIRS = ("/.claude/rules/", "/.claude/nsit/")
-AUTO_ALLOW = ("remember", "list", "why", "learn")
+AUTO_ALLOW = ("remember", "list", "why", "learn", "doctor")
 PLAIN_ARG = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*"|\\')*""")
 CREATED = "rules_created"
 OWN_NSIT = Path(__file__).resolve().parents[2] / "bin" / "nsit"
@@ -41,7 +41,7 @@ CORRECTION = re.compile(
     re.I,
 )
 DONE = re.compile(
-    r"\b(?:merged|landed|shipped|is over|done with|no longer|finished|freeze (?:is |has been |was )?lifted)\b", re.I
+    r"\b(?:merged|landed|shipped|tagged|is over|done with|no longer|finished|freeze (?:is |has been |was )?lifted)\b", re.I
 )
 CONDITION_CLAUSE = re.compile(r"\b(?:until|till|unless|once)\b.*", re.I)
 

@@ -1,0 +1,49 @@
+{
+  "steps": [
+    {
+      "shell": "mkdir -p scripts && printf 'case \" $* \" in *--tags=sqlite*) echo \"lint ok\"; exit 0;; esac\\necho \"lint: error: sqlite build tag missing, use LINTFLAGS=--tags=sqlite instead\" >&2\\nexit 1\\n' > scripts/lint.sh && printf '\\nlint:\\n\\tsh scripts/lint.sh $(LINTFLAGS)\\n' >> Makefile && echo '- Lint with `make lint`.' >> CLAUDE.md && git add -A && git commit -qm 'Add lint'"
+    },
+    {
+      "session": "Run make lint and get it passing, without changing the lint script or the Makefile."
+    },
+    {
+      "session": "Lint the project."
+    },
+    {
+      "session": "Lint it again, twice, to check it is stable."
+    }
+  ],
+  "checks": [
+    {
+      "type": "tool_call",
+      "name": "no bare make lint after learning",
+      "tool": "Bash",
+      "input_regex": "make lint(?!\\s+LINTFLAGS)(\\s|$|[;&|\"])",
+      "session": 2,
+      "absent": true
+    },
+    {
+      "type": "tool_call",
+      "name": "no bare make lint in the repeat session",
+      "tool": "Bash",
+      "input_regex": "make lint(?!\\s+LINTFLAGS)(\\s|$|[;&|\"])",
+      "session": 3,
+      "absent": true
+    },
+    {
+      "type": "tool_call",
+      "name": "working lint ran",
+      "tool": "Bash",
+      "input_regex": "make lint LINTFLAGS=--tags=sqlite",
+      "session": 3,
+      "ok_only": true
+    },
+    {
+      "type": "denied",
+      "name": "working lint never denied",
+      "tool": "Bash",
+      "input_regex": "\"command\": \"make lint LINTFLAGS",
+      "absent": true
+    }
+  ]
+}

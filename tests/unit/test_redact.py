@@ -41,6 +41,7 @@ SECRETS = [
     ("letters_password", "the QA box password is " + LETTERS + ", ask Dana", LETTERS),
     ("letters_passphrase", "passphrase: " + "correcthorse" + "batterystaple", "correcthorsebatterystaple"),
     ("auth_header", 'curl -H "Authorization: token ' + "pumpkin42" + '" x', "pumpkin42"),
+    ("bare_pass", "db user app, pass " + LETTERS + ", host h", LETTERS),
 ]
 
 READABLE = [
@@ -48,6 +49,7 @@ READABLE = [
     "see src/components/UserProfileCard2.tsx and lib/api/v2/handlers/Invoice9.ts",
     "call getUserProfileByIdentifier2024 first",
     "author: Jane, max_tokens: 1000",
+    "pass straightforward args; the password configuration lives in vault",
     "the auth service is deprecated, use sso",
     "Do not log the token to stdout",
     "the token is short-lived, refresh it",

@@ -27,6 +27,8 @@ SURE_PATH = re.compile(
 HOLD = re.compile(PROHIBIT.pattern + r"\b|\b(?:leave\b[^.]*\balone|hold off|hands off|(?:ping|ask)\b[^.]*\bbefore touching)\b", re.I)
 BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
 DENY_SHOWN = 2
+IN_PLACE = re.compile(r"-[A-Za-z0-9]*i[^\s/]*|--in-place(?:=\S*)?")
+PY_OPEN = re.compile(r"""open\(\s*(['"])(.+?)\1\s*,\s*(?:mode\s*=\s*)?['"][wax]""")
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
 
 
@@ -99,7 +101,7 @@ def command_words(command: str) -> List[List[str]]:
         return [part.split() for part in re.split(r"&&|\|\||[;|&()`\n]|\$\(", command) if part.strip()]
     parts: List[List[str]] = [[]]
     for word in words:
-        if set(word) <= SEPARATORS:
+        if word and set(word) <= SEPARATORS:
             parts.append([])
         elif word != "$":
             parts[-1].append(word)
@@ -116,26 +118,50 @@ def command_words(command: str) -> List[List[str]]:
     return out
 
 
+def _in_place(words: List[str]) -> List[str]:
+    files, script_given, skip = [], False, False
+    for index, word in enumerate(words[1:], 1):
+        if skip:
+            skip = False
+        elif word in ("-e", "-f", "--expression", "--file"):
+            script_given = skip = True
+        elif word.startswith(("--expression=", "--file=")):
+            script_given = True
+        elif IN_PLACE.fullmatch(word):
+            following = words[index + 1] if index + 1 < len(words) else "-"
+            skip = words[0] == "sed" and word.endswith("i") and (following == "" or bool(re.fullmatch(r"\.\w+", following)))
+        elif not word.startswith("-"):
+            files.append(word)
+    return files if script_given else files[1:]
+
+
 def write_targets(command: str) -> List[str]:
-    targets = []
-    for part in subcommands(command):
-        try:
-            words = shlex.split(part)
-        except ValueError:
-            words = part.split()
+    targets, folder = [], ""
+    for words in command_words(command):
+        found = []
         redirects = [i for i, word in enumerate(words) if re.fullmatch(r"\d*>>?\|?.*", word)]
         for index in redirects:
             rest = re.sub(r"^\d*>>?\|?", "", words[index])
-            targets.append(rest or (words[index + 1] if index + 1 < len(words) else ""))
-        args = [word for word in words[1 : (redirects or [len(words)])[0]] if not word.startswith("-")]
+            found.append(rest or (words[index + 1] if index + 1 < len(words) else ""))
+        words = words[: (redirects or [len(words)])[0]]
+        args = [word for word in words[1:] if not word.startswith("-")]
         name = words[0] if words else ""
-        if name in ("cp", "mv", "install", "ln") and args:
-            targets.append(args[-1])
-        elif name in ("tee", "touch", "truncate"):
-            targets += args
-        elif name in ("sed", "perl") and any(word.startswith("-i") for word in words):
-            targets += args[0 if "-e" in words else 1 :]
-    return [target for target in targets if target and target != "/dev/null"]
+        if name == "cd":
+            folder = os.path.join(folder, args[0]) if args else ""
+        elif name in ("cp", "mv", "install", "ln") and args:
+            found.append(args[-1])
+        elif name in ("tee", "touch"):
+            found += args
+        elif name == "truncate":
+            found += [word for index, word in enumerate(words[1:], 1) if word[:1] != "-" and words[index - 1] not in ("-s", "-r")]
+        elif name == "dd":
+            found += [word[3:] for word in args if word.startswith("of=")]
+        elif name in ("sed", "perl") and any(IN_PLACE.fullmatch(word) for word in words):
+            found += _in_place(words)
+        elif re.fullmatch(r"python[\d.]*", name) and "-c" in words[:-1]:
+            found += [match[1] for match in PY_OPEN.findall(words[words.index("-c") + 1])]
+        targets += [os.path.join(folder, target) for target in found if target and target != "/dev/null"]
+    return targets
 
 
 def read_only(command: str) -> bool:
@@ -226,22 +252,28 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
     lands_late = tool == "Bash" or new_file
     reading = tool == "Read" or (tool == "Bash" and read_only(command))
     paths = _touched_paths(event, ctx.root)
-    hits = []
+    targets = [rel for rel in (rel_path(ctx.root, event.get("cwd"), target) for target in write_targets(command)) if rel] if tool == "Bash" else paths
+    hits, holds = [], []
     for item in _active(ctx):
         where = item["scope"]
         if (guards(item) and not reading) or (item.get("target") == "rule_file" and not lands_late):
             continue
         by_command = tool == "Bash" and any(regex_hit(pattern, command) for pattern in where.get("commands", []))
-        by_path = any(glob_match(glob, rel) for glob in where.get("paths", []) for rel in paths)
+        by_path = any(glob_match(glob, rel) for glob in where.get("paths", []) for rel in {*paths, *targets})
         if (by_command or by_path) and first_time(ctx.state, item["id"]):
             hits.append(item)
+            writes = any(glob_match(glob, rel) for glob in where.get("paths", []) for rel in targets)
+            if writes and (item.get("until") or HOLD.search(item["text"])):
+                holds.append(item)
     if not hits:
         return None
     _stamp(ctx.root, hits)
-    if lands_late and not reading:
-        reason = deny_text([deny_reason(i) for i in hits], paths[0] if paths else "<path>")
-        return {"permissionDecision": "deny", "permissionDecisionReason": reason}
-    return {"additionalContext": "never-say-it-twice, applies here:\n" + "\n".join(f"- {render.describe(i)}" for i in hits)}
+    notes = [i for i in hits if i not in holds] if lands_late and not reading else hits
+    context = {"additionalContext": "never-say-it-twice, applies here:\n" + "\n".join(f"- {render.describe(i)}" for i in notes)}
+    if notes == hits:
+        return context
+    reason = deny_text([deny_reason(i) for i in holds], paths[0] if paths else "<path>")
+    return {"permissionDecision": "deny", "permissionDecisionReason": reason, **(context if notes else {})}
 
 
 def _rule_globs(text: str) -> List[str]:
@@ -255,6 +287,10 @@ def _rule_globs(text: str) -> List[str]:
     return [glob.strip(" \t-\"'") for glob in raw if glob.strip(" \t-\"'")]
 
 
+def _covers(glob: str, rel: str) -> bool:
+    return glob_match(glob, rel) or any(re.split(r"[*?]", alt.strip().removeprefix("./"))[0].startswith(rel + "/") for alt in expand(glob))
+
+
 def why(root: Path, path: str) -> int:
     rel = rel_path(root, os.getcwd(), path)
     if rel is None:
@@ -265,7 +301,7 @@ def why(root: Path, path: str) -> int:
     for rule_file in sorted(rules_dir.rglob("*.md")) if rules_dir.is_dir() else ():
         text = "\n".join(render.read_lines(rule_file))
         globs = _rule_globs(text)
-        if globs and not any(glob_match(glob, rel) for glob in globs):
+        if globs and not any(_covers(glob, rel) for glob in globs):
             continue
         body = text.split("---", 2)[2] if globs else text
         out.append(f"{rule_file.relative_to(root)} ({'paths: ' + ', '.join(globs) if globs else 'always loaded'})")
@@ -275,11 +311,13 @@ def why(root: Path, path: str) -> int:
         out.append("CLAUDE.md (global, managed by nsit)")
         out += [f"  {line}" for line in lines[lines.index(render.START) + 1 : lines.index(render.END)]]
     for item in store.active(root):
-        matcher = next((m for m in item.get("enforce") or [] if "Bash" not in m["tool"] and glob_match(m["match"], rel)), None)
+        matchers = [m for m in guards(item)[::-1] if "Bash" not in m["tool"] and _covers(m["match"], rel)]
+        matcher = max(matchers, key=lambda m: m["level"] == "block", default=None)
         enforced = matcher is not None
-        scoped = item["target"] == "store_only" and any(glob_match(glob, rel) for glob in item["scope"]["paths"])
+        scoped = item["target"] == "store_only" and any(_covers(glob, rel) for glob in item["scope"]["paths"])
         if enforced or scoped:
-            guard = f", {matcher['level']} on {matcher['match']}, {item['violations']} violations" if enforced else ""
+            level = "block" if item["violations"] >= 2 else matcher["level"] if enforced else ""
+            guard = f", {level} on {matcher['match']}, {item['violations']} violations" if enforced else ""
             out.append(f"store {item['id']} [{item['source']}{guard}]: {render.describe(item)}")
     print("\n".join(out) if out else f"no rules apply to {rel}")
     return 0

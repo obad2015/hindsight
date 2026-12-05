@@ -45,14 +45,14 @@ CASES = [
     ("read in scope injects, outside does not", BILLING, [
         ("s1", read("ROOT/web/a.ts"), ""), ("s1", read("ROOT/src/billing/x.ts"), "ctx:integer cents"),
         ("s1", read("src/billing/y.ts"), "")]),
-    ("new file write denied once", BILLING, [
-        ("s1", tool("Write", file_path="ROOT/src/billing/new.ts", content="x"), "deny:Re-run if it still applies"),
+    ("advisory new file write gets context once", BILLING, [
+        ("s1", tool("Write", file_path="ROOT/src/billing/new.ts", content="x"), "ctx:integer cents"),
         ("s1", tool("Write", file_path="ROOT/src/billing/new.ts", content="x"), "")]),
     ("bash by command regex or path", BILLING, [
-        ("s1", tool("Bash", command="ls web"), ""), ("s1", tool("Bash", command="psql -c 'select 1'"), "deny:integer cents"),
+        ("s1", tool("Bash", command="ls web"), ""), ("s1", tool("Bash", command="psql -c 'select 1'"), "ctx:integer cents"),
         ("s2", tool("Bash", command="cat src/billing/x.ts | head"), "ctx:integer cents"),
         ("s3", tool("Bash", command="git diff src/billing/x.ts"), "ctx:integer cents"),
-        ("s4", tool("Bash", command="echo 1 > src/billing/x.ts"), "deny:integer cents"),
+        ("s4", tool("Bash", command="echo 1 > src/billing/x.ts"), "ctx:integer cents"),
         ("s5", tool("Bash", command="nsit remember --text 'x' --scope-paths 'src/billing/**'"), "allow:memory CLI")]),
     ("remind denies once, then reminds, then blocks", GEN, [
         ("s1", tool("Edit", file_path="ROOT/src/gen/client.ts"), "deny:Re-run"),
@@ -78,7 +78,9 @@ CASES = [
     ("basename glob not named by a file mention", MD, [("s1", prompt("Not again, README.md is wrong"), "")]),
     ("ping before touching is context, not a guard", PING, [
         ("s1", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana"), ("s2", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:"),
-        ("s3", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana")]),
+        ("s3", tool("Edit", file_path="ROOT/src/billing/a.ts"), "ctx:Ping Dana"),
+        ("s4", tool("Bash", command="go test ./src/billing/..."), "ctx:Ping Dana"),
+        ("s5", tool("Bash", command="cd src/billing && echo x >> a.ts"), "deny:Ping Dana")]),
     ("hold guards edits; expire allowed only after done", HOLD, [
         ("s1", tool("Edit", file_path="ROOT/src/notify/a.py"), "deny:Re-run"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
         ("s1", prompt("The docs branch is merged."), "ctx:nsit expire"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
@@ -184,7 +186,7 @@ class ScopeEnforceTest(unittest.TestCase):
                             ("Do not modify the DB schema without a migration in db/migrations/", None),
                             ("Don't edit the client, change `templates/api.tmpl` instead", None),
                             ("Never touch e.g. the lockfile", None), ("Never write commits freely, see docs/git.md", None)]:
-            self.assertEqual((enforce.suggest_matcher(text) or {}).get("match"), match, text)
+            self.assertEqual((enforce.suggest_matchers(text, []) or [{}])[0].get("match"), match, text)
         for glob, rel, hit in [("src/gen/", "src/gen/a/b.ts", True), ("src/gen", "src/genx.ts", False), ("*.lock", "a/b/pnpm.lock", True),
                                ("**/*.ts", "x.ts", True), ("src/*.ts", "src/a/b.ts", False)]:
             self.assertEqual(scope.glob_match(glob, rel), hit, (glob, rel))

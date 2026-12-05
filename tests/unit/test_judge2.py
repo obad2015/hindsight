@@ -107,7 +107,7 @@ class Judge2Test(unittest.TestCase):
 
     def test_path_rule_deny_lists_two(self):
         for glob in ("apps/**", "apps/web/**", "apps/web/src/**"):
-            store.add(self.root, {"text": f"Hold {glob}", "scope": {"paths": [glob], "commands": [], "task": []}})
+            store.add(self.root, {"text": f"Leave {glob} alone", "scope": {"paths": [glob], "commands": [], "task": []}})
         event = {"tool_name": "Write", "tool_input": {"file_path": str(self.root / "apps/web/src/a.ts")}}
         reason = json.loads(self.hook("PreToolUse", event))["hookSpecificOutput"]["permissionDecisionReason"].splitlines()
         self.assertEqual(reason[2:], ["+1 more (nsit why apps/web/src/a.ts)"])

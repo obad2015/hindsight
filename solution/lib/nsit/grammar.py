@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-UNTIL_TYPES = ("date", "branch_merged", "path_exists", "path_absent", "manual")
+UNTIL_TYPES = ("date", "branch_merged", "path_exists", "path_absent", "tag_exists", "manual")
 
 
 def parser() -> argparse.ArgumentParser:

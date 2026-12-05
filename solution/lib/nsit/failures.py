@@ -58,13 +58,20 @@ def same_goal(bad: str, good: str) -> bool:
     return bad != good and bad_args == good_args
 
 
-def bad_regex(bad: str) -> str:
+def bad_regex(bad: str, end: str = r"(?:\s|$)") -> str:
     words = bad.split()
     if len(words) >= 2 and words[0] in ("npm", "pnpm", "yarn"):
         script = words[2] if words[1] in ("run", "run-script") and len(words) > 2 else words[1]
         rest = "".join(rf"\s+{re.escape(word)}" for word in words[3 if words[1] in ("run", "run-script") else 2 :])
-        return rf"^{words[0]}\s+(?:run(?:-script)?\s+)?{re.escape(script)}{rest}(?:\s|$)"
-    return "^" + r"\s+".join(re.escape(word) for word in words) + r"(?:\s|$)"
+        return rf"^{words[0]}\s+(?:run(?:-script)?\s+)?{re.escape(script)}{rest}{end}"
+    return "^" + r"\s+".join(re.escape(word) for word in words) + end
+
+
+def _guard_for(bad: str, good: str) -> Optional[dict]:
+    for regex in (bad_regex(bad), bad_regex(bad, r"\s*$")):
+        if not any(scope.regex_hit(regex, part) for part in scope.subcommands(good)):
+            return {"tool": "Bash", "match": regex, "level": "remind"}
+    return None
 
 
 def _parts(command: str) -> List[str]:
@@ -160,7 +167,7 @@ def learn(root: Path, args) -> int:
         return 1
     bad, good = (" ".join(value.split()) for value in (args.bad, args.good))
     why = args.why
-    matcher = {"tool": "Bash", "match": bad_regex(bad), "level": "remind"}
+    matcher = _guard_for(bad, good)
     with store.locked(root):
         try:
             found = render.find(root, redact.scrub(args.replace, root_str)) if args.replace else None
@@ -169,7 +176,7 @@ def learn(root: Path, args) -> int:
             return 1
         known = {old["id"] for old in store.load(root)["items"]}
         item = store.add(root, {"text": f"Use `{good}`, not `{bad}`", "why": why, "who": store.who(root),
-                                "kind": "lesson", "enforce": [matcher]})
+                                "kind": "lesson", "enforce": [matcher] if matcher else []})
         if item is None:
             print("nsit: not learned, it looks like a secret", file=sys.stderr)
             return 1
@@ -182,11 +189,19 @@ def learn(root: Path, args) -> int:
             print(f"nsit: {error}", file=sys.stderr)
             return 1
         line = render.line_for(item)
-        store.update(root, item["id"], target="claude_md", file=path.relative_to(root).as_posix(), line=line, enforce=[matcher])
+        store.update(root, item["id"], target="claude_md", file=path.relative_to(root).as_posix(), line=line,
+                     enforce=[matcher] if matcher else [])
         if found is not None:
             store.supersede(root, found.path.relative_to(root).as_posix(), found.line, item["id"])
     print(f"learned {item['id']} in {path.relative_to(root).as_posix()}: {line}")
-    print(f"reminding before Bash matching {matcher['match']}")
+    lost = render.dropped(found.line, item["text"]) if found is not None else []
+    if lost:
+        print(f"nsit: the replaced line also said: {'; '.join(lost)}; remember it again if it still applies")
+    if matcher is None:
+        print(f"nsit: no Bash guard, any match of `{bad}` would also match `{good}`")
+    else:
+        exact = " (the whole command only, so the working one is not matched)" * (matcher["match"] != bad_regex(bad))
+        print(f"reminding before Bash matching {matcher['match']}{exact}")
     return 0
 
 

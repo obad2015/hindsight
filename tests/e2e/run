@@ -199,7 +199,7 @@ def evaluate(check, project, sessions, values, plugin_dir, fixture):
         found = bool(matching_calls(check, sessions, **({"ok": True} if check.get("ok_only") else {})))
         return found != check.get("absent", False)
     if kind == "denied":
-        return bool(matching_calls(check, sessions, hook_denied=True))
+        return bool(matching_calls(check, sessions, hook_denied=True)) != check.get("absent", False)
     if kind in ("output_regex", "hook_output"):
         field = "final" if kind == "output_regex" else "hooks"
         default = [sessions[-1]] if kind == "output_regex" and "session" not in check else None

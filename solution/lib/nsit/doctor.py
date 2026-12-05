@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import copy
+import re
+import shlex
 from datetime import date
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
 
-from nsit import render, scope, store
+from nsit import expiry, render, scope, store
 
 RETIRE_AFTER = 5
 FRESH_DAYS = 2
 MAX_LINES = 200
 SUBJECT_SAME = 0.5
+RETRACT = re.compile(r"(?i)\bnot\b|n't\b|\bno (?:longer|need)\b|\bnever\b|\bstop\b")
+AFFIRM = re.compile(r"(?i)\b(?:use|run|prefer|instead|always|must|should|keep)\b")
+LESSON = re.compile(r"Use `(.+)`, not `(.+)`$")
 NUDGE_KINDS = ("retire", "duplicate", "orphan")
 
 
@@ -24,6 +30,9 @@ class Line(NamedTuple):
     number: int
     raw: str
     text: str
+
+    def where(self) -> str:
+        return f"{self.rel}:{self.number}" if self.number else self.rel
 
 
 def _usage_path(root: Path) -> Path:
@@ -69,6 +78,38 @@ def _item_proposals(root: Path, active: List[dict]) -> List[Proposal]:
     return found
 
 
+def _rot_proposals(root: Path, everything: List[dict], active: List[dict]) -> List[Proposal]:
+    found = []
+    for item in active:
+        until = item.get("until") or {}
+        met = expiry.condition_met(root, copy.deepcopy(until), {}, item.get("when") or "") if until.get("type") else ""
+        if met:
+            found.append(Proposal("met", f"rule {item['id']} is still active but its condition is met ({met}): {item['text']}",
+                                  f"nsit expire {item['id']}"))
+    for lesson in active:
+        words = LESSON.match(lesson["text"]) if lesson.get("kind") == "lesson" else None
+        if words is None:
+            continue
+        good, bad = words.groups()
+        for item in active:
+            regexes = [m["match"] for m in scope.guards(item) if m["tool"] == "Bash"]
+            if any(scope.regex_hit(regex, part) for regex in regexes for part in scope.subcommands(good)):
+                relearn = f"nsit forget {item['id']}, then nsit learn --bad {shlex.quote(bad)} --good {shlex.quote(good)}"
+                found.append(Proposal("guard", f"rule {item['id']} guards against the working command `{good}`: {item['text']}",
+                                      relearn if item is lesson else f"narrow the guard: nsit enforce --item {item['id']} --tool Bash "
+                                      f"--regex '<regex that skips {good}>'"))
+    by_id = {item["id"]: item for item in active}
+    for old in everything:
+        new = by_id.get(old.get("superseded_by") or "")
+        if new is None or not RETRACT.search(new["text"]) or AFFIRM.search(new["text"]) or RETRACT.search(old["text"]):
+            continue
+        subjects = _subject(old["text"]), _subject(new["text"])
+        if len(subjects[0] & subjects[1]) * 2 >= min(map(len, subjects)):
+            found.append(Proposal("leftover", f"rule {new['id']} only takes back the rule it replaced ({old['text']}): "
+                                  f"{new['text']}", f"nsit forget {new['id']}"))
+    return found
+
+
 def _bullets(root: Path) -> List[Line]:
     found = []
     for path in [root / "CLAUDE.md", *sorted((root / ".claude" / "rules").glob("*.md"))]:
@@ -92,11 +133,13 @@ def _drop(line: Line, managed: Dict[tuple, str]) -> str:
 
 def _line_proposals(root: Path, items: List[dict]) -> List[Proposal]:
     managed = {(item.get("file"), item.get("line")): item["id"] for item in items}
-    lines = _bullets(root)
+    stored = [Line(f"store item {item['id']}", 0, item["text"], item["text"]) for item in items if item.get("target") == "store_only"]
+    managed.update({(line.rel, line.raw): line.rel.rsplit(" ", 1)[-1] for line in stored})
+    lines = _bullets(root) + stored
     found = []
     for index, first in enumerate(lines):
         for second in lines[index + 1:]:
-            where = f"{first.rel}:{first.number} and {second.rel}:{second.number}"
+            where = f"{first.where()} and {second.where()}"
             if store.polarity(first.text) == store.polarity(second.text):
                 if store.similar(first.text, second.text):
                     found.append(Proposal("duplicate", f"near-duplicate lines {where}: {second.text}", _drop(second, managed)))
@@ -129,6 +172,7 @@ def proposals(root: Path, usage: dict) -> List[Proposal]:
             ))
     found += _item_proposals(root, active)
     found += _line_proposals(root, active)
+    found += _rot_proposals(root, everything, active)
     size = len(render.read_lines(root / "CLAUDE.md"))
     if size > MAX_LINES:
         found.append(Proposal(

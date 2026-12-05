@@ -36,10 +36,10 @@ def _remember(root, args) -> int:
     if item is None:
         print("nsit: not remembered, it still looks like a secret", file=sys.stderr)
         return 1
-    matcher = enforce.suggest_matcher(item["text"])
-    if matcher and not item.get("enforce"):
-        store.update(root, item["id"], enforce=[matcher])
-        print(f"guarding edits to {matcher['match']} (remind, escalates to block on repeats)")
+    matchers = enforce.suggest_matchers(item["text"], item["scope"]["paths"])
+    if matchers and not item.get("enforce"):
+        store.update(root, item["id"], enforce=matchers)
+        print(f"guarding edits to {', '.join(m['match'] for m in matchers)} (remind, escalates to block on repeats)")
     elif not item.get("enforce") and scope.PROHIBIT.search(item["text"]):
         print(f"suggested guard: nsit enforce --item {item['id']} --tool Edit --glob '<path glob>'")
     target = render.target_for(item)
@@ -64,6 +64,9 @@ def _remember(root, args) -> int:
     if found is not None:
         store.supersede(root, str(found.path.relative_to(root)), found.line, item["id"])
     print(f"remembered {item['id']} in {rel}: {render.line_for(item)}")
+    lost = render.dropped(found.line, item["text"]) if found is not None else []
+    if lost:
+        print(f"nsit: the replaced line also said: {'; '.join(lost)}; remember it again if it still applies")
     return 0
 
 
