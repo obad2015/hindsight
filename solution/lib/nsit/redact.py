@@ -116,7 +116,11 @@ def _noun_value(match: "re.Match[str]") -> str:
         return _redact_value(prefix, value)
     core = value.rstrip(".!?:)")
     word = re.fullmatch(r"[a-z]+(?:ed|ing|ly)", core) and not _random(core)
-    location = re.fullmatch(r"[A-Za-z]{1,3}|\d{1,3}|[A-Z][A-Z0-9]*_[A-Z0-9_]*|[~.]?/[\w./-]*|\.[\w.-]+", core)
+    opaque = _high_entropy(core) or any(
+        len(part) > 16 and re.search(r"[a-z]", part) and re.search(r"[A-Z]", part) and re.search(r"\d", part)
+        for part in core.split("/")
+    )
+    location = not opaque and re.fullmatch(r"[A-Za-z]{1,3}|\d{1,3}|[A-Z][A-Z0-9]*_[A-Z0-9_]*|[~.]?/[\w./-]*|\.[\w.-]+", core)
     if core.lower() in STOPWORDS | COMMON_WORDS or word or location or core.startswith("[REDACTED") or PLACEHOLDER.fullmatch(core):
         return match.group(0)
     return prefix + R + value[len(core) :]

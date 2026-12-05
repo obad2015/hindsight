@@ -14,6 +14,8 @@ LETTERS = "".join(chr(97 + i * 7 % 26) for i in range(28))
 HEX = "9f86d081" + "884c7d659a2feaa0c55ad015"
 SHORT = "Vwd" + "xvf"
 AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"
+BASE64 = "K29pw5Mr" + "cLUb0iopt" + "ptihtp"
+BASE64_ROWS = ("prod connection string is /" + BASE64, "the token is +" + BASE64, "pw: " + BASE64 + "==")
 
 # (name, text containing the secret, the secret value)
 SECRETS = [
@@ -63,6 +65,7 @@ SECRETS = [
     ))),
     ("dashed_chain", "the db pw " + "maple-horse-" + "battery here", "maple-horse-battery"),
     ("capital_after_pw", "Hey, prod pw " + "Marigold" + "oy.", "Marigoldoy"),
+    *((f"base64_{i}", text, BASE64) for i, text in enumerate(BASE64_ROWS)),
 ]
 
 READABLE = [
@@ -111,6 +114,8 @@ READABLE = [
     "use pnpm for scripts",
     "the login is broken on Safari",
     "the key Bob gave us lives in vault",
+    "config lives in /etc/app/config.yaml",
+    "the token is stored in ~/.config/app/token",
 ]
 
 
@@ -133,7 +138,7 @@ class RedactTest(unittest.TestCase):
         for text in ("login is {}", "token set to {}", "creds => {}", "with {} as our pin", "the key for prod is {}"):
             with self.subTest(text):
                 self.assertTrue(redact.looks_like_credential(text.format("Lantern" + "pk")))
-        for text in ("the db webhook {}.", "prod DSN {} so you can test", "key " + "omyahewl", "login " + "ab12" + "cd34"):
+        for text in ("the db webhook {}.", "prod DSN {} so you can test", "key " + "omyahewl", "login " + "ab12" + "cd34", *BASE64_ROWS):
             with self.subTest(text):
                 self.assertTrue(redact.looks_like_credential(text.format("Harbor" + "dq")))
         for text in READABLE + ["the DSN lives in env DB_URL", "use 1Password for the creds"]:
