@@ -80,15 +80,17 @@ def bad_regex(bad: str, end: str = r"(?:\s|$)") -> str:
     return "^" + r"\s+".join(re.escape(word) for word in words) + end
 
 
-LAUNCH = ("-m", "run", "run-script", "exec", "compose", "dlx", "x")
+LAUNCH = ("-m", "run", "run-script", "exec", "compose", "dlx", "x", "workspace")
 
 
 def _program(bad: str) -> str:
     words = bad.split()
     second = words[1] if len(words) > 1 else ""
     launcher = words[:1] in (["npx"], ["bunx"]) or second in LAUNCH or re.search(r"\.(?:py|[cm]?js|ts|sh|rb)$", second)
-    head = words[:3 if launcher else 2]
-    if len(head) < (3 if launcher else 2) or any(word.startswith("-") and word != "-m" for word in head[1:]):
+    kube = second in ("apply", "delete", "rollout") and "-f" in words[2:]
+    size = 4 if second == "workspace" else 3 if launcher or kube else 2
+    head = words[:size]
+    if len(head) < size or any(word.startswith("-") and word not in ("-m", "-f" * kube) for word in head[1:]):
         return bad
     return " ".join(head)
 

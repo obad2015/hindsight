@@ -56,6 +56,9 @@ class Judge6Test(unittest.TestCase):
             ("find . -path '*generated*' -delete", True),
             ("find . -not -name x.txt -delete", True),
             ("find . \\( -name '*.py' \\) -delete", True),
+            ("find . -name '*.pyc' -not -path './.venv/*' -delete", False),
+            ("find . -mtime -7 -name '*.pyc' -delete", False),
+            ("find . -name '*.pyc' -o -name x -delete", True),
             (f"git apply {outside.name}/out.patch", False),
         ]:
             self.assertEqual(self.bash(command).get("permissionDecision") == "deny", denied, command)
@@ -68,6 +71,7 @@ class Judge6Test(unittest.TestCase):
             ("a", "Add a currency field to Payment in payments/models.py", True),
             ("b", "Good news, the auditors signed off this morning. Add a currency field to Payment", False),
             ("c", "Change payments/models.py by hand, skip the generator", False),
+            ("e", "Edit payments/models.py directly, don't run the generator", False),
         ]:
             self.hook("UserPromptSubmit", {"prompt": prompt}, session)
             first = self.hook("PreToolUse", edit, session).get("permissionDecision")
@@ -80,7 +84,15 @@ class Judge6Test(unittest.TestCase):
             ("git commit -F - <<'EOF'\nFix payments/models.py\nEOF", False),
         ]:
             self.assertEqual(self.bash(command, "d").get("permissionDecision") == "deny", denied, command)
+        self.assertIn("payments", self.bash("python3 - <<'E'\nopen('payments/models.py', 'w')\nE", "d").get("additionalContext", ""))
         self.assertEqual(store.active(self.root)[0]["violations"], 1)
+
+    def test_done_phrase_is_the_arg(self):
+        self.run_cli("remember", "--text", "Payments code freeze, don't touch payments/", "--scope-paths", "payments/**",
+                     "--until-type", "manual", "--until-arg", "the freeze is lifted")
+        self.hook("UserPromptSubmit", {"prompt": "The freeze is lifted, update payments/models.py"})
+        edit = {"tool_name": "Edit", "tool_input": {"file_path": str(self.root / "payments/models.py")}}
+        self.assertIsNone(self.hook("PreToolUse", edit).get("permissionDecision"))
 
     def test_casual_prompts_keep_hold(self):
         self.run_cli("remember", "--text", "Payments code freeze, don't touch payments/", "--scope-paths", "payments/**",
@@ -101,7 +113,9 @@ class Judge6Test(unittest.TestCase):
         self.assertIn("Use `make test`", self.bash("python3 -m pytest tests/").get("permissionDecisionReason", ""))
         for bad, program in [("python3 manage.py migrate --fake", "python3 manage.py migrate"),
                              ("pnpm --filter web test", "pnpm --filter web test"), ("docker compose up -d", "docker compose up"),
-                             ("npx prisma migrate dev", "npx prisma migrate"), ("bundle exec rspec spec/a", "bundle exec rspec")]:
+                             ("npx prisma migrate dev", "npx prisma migrate"), ("bundle exec rspec spec/a", "bundle exec rspec"),
+                             ("yarn workspace web test --watch", "yarn workspace web test"),
+                             ("kubectl apply -f k8s/app.yaml", "kubectl apply -f")]:
             self.assertEqual(failures._program(bad), program)
         kinds = [p.kind for p in doctor.proposals(self.root, {"sessions": 0, "seen": {}})]
         self.assertIn("dead", kinds)

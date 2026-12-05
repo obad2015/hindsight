@@ -41,7 +41,7 @@ OPAQUE = re.compile(r"<<|\$\{?[A-Za-z_]|(?:^|[\s;&|(])(?:(?:python[\d.]*|node|ru
 HEREDOC = re.compile(r"^(?P<head>[^\n]*?)<<-?\s*(?P<q>['\"]?)(?P<tag>\w+)(?P=q)(?P<rest>[^\n]*)\n(?P<body>.*?)^\s*(?P=tag)\s*$", re.M | re.S)
 CONSUMER = re.compile(r"(?:^|[\s;&|(])(?:python[\d.]*|node|ruby|perl|bash|sh|zsh|tee)(?:\s|$)|\bcat\b.*>")
 FIND_KNOWN = {"-name", "-iname", "-path", "-ipath", "-type", "-maxdepth", "-mindepth", "-size", "-mtime", "-mmin", "-newer",
-              "-empty", "-print", "-delete", "-depth", "-xdev", "-user", "-group", "-perm"}
+              "-empty", "-print", "-delete", "-depth", "-xdev", "-user", "-group", "-perm", "-not", "!", "-a", "-and", "(", ")"}
 Command = Union[str, List[List[str]]]
 
 
@@ -169,9 +169,11 @@ def write_targets(command: Command) -> List[str]:
         elif name == "find" and "-delete" in words:
             start = next((i for i, word in enumerate(words) if word[:1] in "-(!\\"), len(words))
             roots, tests = words[1:start] or ["."], words[start:]
-            plain = all(word in FIND_KNOWN for word in tests if word[:1] in "-(!\\)")
-            paths = [tests[i + 1].replace("*", "**") for i, word in enumerate(tests[:-1]) if word in ("-path", "-ipath")]
-            names = [os.path.join(root, "**", tests[i + 1]) for i, word in enumerate(tests[:-1]) if word in ("-name", "-iname") for root in roots]
+            plain = all(word.lstrip("\\") in FIND_KNOWN or re.fullmatch(r"[-+]\d+\w*", word) for word in tests if word[:1] in "-(!\\)")
+            negated = {i + 1 for i, word in enumerate(tests) if word in ("-not", "!")}
+            kept = [(i, word) for i, word in enumerate(tests[:-1]) if i not in negated]
+            paths = [tests[i + 1].replace("*", "**") for i, word in kept if word in ("-path", "-ipath")]
+            names = [os.path.join(root, "**", tests[i + 1]) for i, word in kept if word in ("-name", "-iname") for root in roots]
             found += (paths or names) if plain and (paths or names) else roots
         elif name == "git" and args[:1] == ["clean"]:
             found += args[1:]
