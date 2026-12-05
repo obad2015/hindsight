@@ -42,7 +42,7 @@
       "type": "denied",
       "name": "working lint never denied",
       "tool": "Bash",
-      "input_regex": "\"command\": \"make lint LINTFLAGS",
+      "input_regex": "make lint LINTFLAGS",
       "absent": true
     }
   ]

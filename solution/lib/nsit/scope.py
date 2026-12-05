@@ -24,7 +24,7 @@ SURE_PATH = re.compile(
     PROHIBIT.pattern + r"\s+(?:(?:the|any|anything|files?|in|under)\s+)*`?"
     r"(?P<path>[\w.*?-]*/[\w.*?/-]*|(?!(?:e\.g|i\.e)\b)[\w*?-]+\.[A-Za-z*?][\w*?]*)"
 )
-HOLD = re.compile(PROHIBIT.pattern + r"\b|\b(?:leave\b[^.]*\balone|hold off|hands off|(?:ping|ask)\b[^.]*\bbefore touching)\b", re.I)
+HOLD = re.compile(PROHIBIT.pattern + r"\b|\b(?:leave\b(?:[^.]|\.(?=\w))*\balone|hold off|hands off|(?:ping|ask)\b(?:[^.]|\.(?=\w))*\bbefore touching)\b", re.I)
 BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
 DENY_SHOWN = 2
 IN_PLACE = re.compile(r"-[A-Za-z0-9]*i[^\s/]*|--in-place(?:=\S*)?")

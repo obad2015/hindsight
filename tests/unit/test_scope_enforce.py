@@ -187,6 +187,9 @@ class ScopeEnforceTest(unittest.TestCase):
                             ("Don't edit the client, change `templates/api.tmpl` instead", None),
                             ("Never touch e.g. the lockfile", None), ("Never write commits freely, see docs/git.md", None)]:
             self.assertEqual((enforce.suggest_matchers(text, []) or [{}])[0].get("match"), match, text)
+        for text, hold in [("Leave internal/store/legacy.go alone until v2.0 is tagged", True),
+                           ("Leave web.old/ alone", True), ("Leave it. Ship it alone", False)]:
+            self.assertEqual(bool(scope.HOLD.search(text)), hold, text)
         for glob, rel, hit in [("src/gen/", "src/gen/a/b.ts", True), ("src/gen", "src/genx.ts", False), ("*.lock", "a/b/pnpm.lock", True),
                                ("**/*.ts", "x.ts", True), ("src/*.ts", "src/a/b.ts", False)]:
             self.assertEqual(scope.glob_match(glob, rel), hit, (glob, rel))

@@ -127,9 +127,10 @@ def parse_stream(log):
                 call["ok"] = not block.get("is_error", False)
                 m = meta.get(block.get("tool_use_id"), {})
                 text = block.get("content") if isinstance(block.get("content"), str) else ""
+                decision = m.get("permission_decision", {})
                 call["hook_denied"] = (m.get("refused_by") == "hook"
-                                       or m.get("permission_decision", {}).get("source") == "hook"
-                                       or text.startswith("PreToolUse:"))
+                                       or (decision.get("source"), decision.get("decision")) == ("hook", "reject")
+                                       or (not call["ok"] and text.startswith("PreToolUse:")))
         elif kind == "system" and sub == "hook_response":
             hook_text.append("\n".join(str(ev.get(k) or "") for k in ("output", "stdout", "stderr")))
         elif kind == "system" and sub == "informational":
