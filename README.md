@@ -44,7 +44,7 @@ All writes stay under the project root: the nearest folder with `.claude/nsit`, 
 | `CLAUDE.md`, between `<!-- nsit:start -->` and `<!-- nsit:end -->` | Global rules and lessons: `- <text>: <why> (<who>, <YYYY-MM-DD>)`. A replaced hand-written line is rewritten where it stands. | commit |
 | `.claude/rules/nsit-<slug>-<id>.md` | One path-scoped rule with `paths:` frontmatter | commit |
 | `.claude/nsit/memory.json` | Every item: text, why, who, when, status, scope, until, guards, violations. Temporary and task rules live only here. | ignored (`.claude/nsit/.gitignore` is `*`) |
-| `.claude/nsit/state/<session>.json` | Per session: rules shown, failures seen, capitalized names from the last 5 prompts (no other prompt text). Deleted at SessionEnd, pruned after 24h. | ignored |
+| `.claude/nsit/state/<session>.json` | Per session: rules shown, failures seen (credential commands as `<program> [args withheld]`), salted hashes of capitalized words from the last 5 prompts, ids of rules the user asked to drop or said are done. No prompt text. Deleted at SessionEnd, pruned after 24h. | ignored |
 | `.claude/nsit/stale.json`, `usage.json`, `state/hook.log` | Known-good commands and folder snapshots; usage counters for `doctor`; scrubbed hook errors (256 KB cap) | ignored |
 | `.git/hooks/commit-msg` | Only with `nsit check --install-hook` | n/a |
 
@@ -53,9 +53,11 @@ All writes stay under the project root: the nearest folder with `.claude/nsit`, 
 One scrubber, `redact.scrub`, sits at every exit: CLI input, `store.add`/`store.save`, every rendered line, session state, side files and every string of every hook output. What is still secret after scrubbing is refused or withheld.
 
 - PreToolUse denies Edit/Write/Bash writes to `CLAUDE.md`, `AGENTS.md`, `.claude/rules/**` or `.claude/nsit/**` that hold a secret.
-- Prompts are never stored: only capitalized name-like words of the last 5 prompts, taken after scrubbing, each dropped if it still looks secret.
+- Prompts are never stored or quoted back: `--who` is checked against salted HMAC hashes of capitalized prompt words; drop/done prompts keep only matched rule ids.
 - Known values: secret-named env vars and values from the project's `.env*` files (depth 3) become `[REDACTED:NAME]`.
-- Patterns: PEM keys, URL passwords, `sk-`, `ghp_`, `npm_`, AWS, Slack, JWT, Stripe, Google, `Bearer`, `--password`/`--token` flags, `mysql -p`, `curl -u`, `key=value` pairs (incl. `*_PASS=`), prose ("the staging token is X"), `user <name> / <value>`, `user <name> : <value>` and leet-shaped `user:<value>` logins, random-looking values after `pass`, long hex and high-entropy tokens.
+- Patterns: PEM keys, URL passwords, `sk-`, `ghp_`, `npm_`, AWS, Slack, JWT, Stripe, Google, `Bearer`, `--password`/`--token` flags, `mysql -p`, `curl -u`, `key=value` pairs (incl. `*_PASS=`), prose ("the staging token is X"), `user <name> / <value>`, `user <name> : <value>` and leet-shaped `user:<value>` logins, random-looking values after `pass`, long hex (any case) and high-entropy tokens.
+- Recall over precision: any word after a secret noun (password, pw, pass, passphrase, pin, token, secret, credentials, api/wifi/deploy/signing key, `login user / X`) in `is X`, `: X`, `=X`, `X`, `with X as the password` or `password for ... is X` form is redacted unless it is a stopword (`is`, `required`, `rotated`, `in`, `vault`...). A lost harmless word is the accepted cost.
+- Credential CLIs: `sshpass -p`, `redis-cli -a/--pass`, `docker|podman|helm|nerdctl login -p`, `htpasswd -b`, `mysql -p`, `wget --http-password`, `lftp -u user,pass`, `openssl pass:`, `zip -P`, `7z -p`, `keytool/jarsigner -storepass/-keypass`. A failing command that held one is recorded and shown only as `<program> [args withheld]`.
 - Tested in `test_redact.py`, `test_store.py`, `test_capture.py` and the e2e scenario `7-secrets`, which plants random keys and searches every file and hook output for them.
 
 ## Permissions

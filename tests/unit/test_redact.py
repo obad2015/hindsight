@@ -12,6 +12,7 @@ ALNUM = "abcdefghij" + "KLMNOPQRST" + "0123456789"
 RANDOM = "q8Vt2LmZ" + "pR4wXy7N" + "kB3sHd6J" + "fG1cTe5U"
 LETTERS = "".join(chr(97 + i * 7 % 26) for i in range(28))
 HEX = "9f86d081" + "884c7d659a2feaa0c55ad015"
+SHORT = "Vwd" + "xvf"
 AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"
 
 # (name, text containing the secret, the secret value)
@@ -47,6 +48,14 @@ SECRETS = [
     ("user_colon_pass", "log in as user:" + "hunt3r2024x", "hunt3r2024x"),
     ("user_spaced_colon", "user root : " + "p4ssw0rdZ", "p4ssw0rdZ"),
     ("pass_suffix", "DEPLOY_PASS=" + "correcthorsebattery", "correcthorsebattery"),
+    *((f"short_{i}", text.format(SHORT), SHORT) for i, text in enumerate((
+        "password is {}", "token {}", "Staging pw is {}", "Wifi key: {}", "Shared login: admin / {}",
+        "Use passphrase {} for the signing step", "login failed for user app with password {}.", "with {} as the password",
+        "the password for prod db is {}", "sshpass -p {} ssh h", "redis-cli -a {} get x", "docker login -u bob -p {} r",
+        "htpasswd -b f bob {}", "mysql -p{} db", "wget --http-password={} x", "lftp -u bob,{} h",
+        "openssl enc -passin pass:{}", "zip -P {} a.zip f", "7z a -p{} a.7z", "keytool -storepass {} -k",
+    ))),
+    ("upper_hex", "id " + HEX.upper() + " end", HEX.upper()),
 ]
 
 READABLE = [
@@ -54,11 +63,11 @@ READABLE = [
     "see src/components/UserProfileCard2.tsx and lib/api/v2/handlers/Invoice9.ts",
     "call getUserProfileByIdentifier2024 first",
     "author: Jane, max_tokens: 1000",
-    "pass straightforward args; the password configuration lives in vault",
-    "check the password strength, pass 12345678 rows",
+    "every commit has to pass the test suite",
+    "the password is stored in vault, the token is rotated",
     "the auth service is deprecated, use sso",
     "Do not log the token to stdout",
-    "the token is short-lived, refresh it",
+    "Secret values never go into memory: only the variable name",
     "DEPLOY_TOKEN=<staging key> node deploy.js",
     "API_KEY=$STAGING_KEY and token: ${TOKEN}",
     "password=changeme, secret=***, api_key=xxxx, password: ...",

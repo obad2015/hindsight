@@ -13,9 +13,11 @@ WHO_FILLER = {"from", "the", "in", "team", "of", "and", "at", "on", "our", "my",
 
 def _remember(root, args) -> int:
     root_str = str(root)
-    said = store.latest_state(root).get(capture.PROMPT_NAMES)
-    named = {name.lower() for names in said or [] for name in names}
-    asked = set(re.findall(r"[a-z]+", (args.who or "").lower())) - WHO_FILLER
+    state = store.latest_state(root)
+    said = state.get(capture.PROMPT_NAMES)
+    named = {name for names in said or [] for name in names}
+    words = set(re.findall(r"[a-z]+", (args.who or "").lower())) - WHO_FILLER
+    asked = {capture.name_hash(state.get(capture.NAME_SALT, ""), word) for word in words}
     who = args.who if said is None or (asked and asked <= named) else None
     if args.who and not who:
         print(f"nsit: --who {args.who} dropped, the user's recent prompts do not name them; using the git user")

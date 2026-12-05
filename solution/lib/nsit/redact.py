@@ -25,6 +25,26 @@ WORD_ENDINGS = ("tion", "tions", "ment", "ments", "ness", "able", "ible", "ity",
 LOGIN_NAMES = r"(?:login|user(?:name)?|admin|credentials?|password|account)"
 QUOTED = r"\"[^\"\n]*\"|'[^'\n]*'"
 PLACEHOLDER = re.compile(r"(?i)<[^<>]*>?|\$\{?\w+\}?|\.{3,}|\*{3,}|x{3,}|changeme|your[-_][\w-]+")
+SECRET_NOUN = (
+    r"(?<![\w-])(?:(?:api|access|secret|private|wi-?fi|deploy|signing|license)[ _-]?keys?|pass(?:words?|wd|phrase|code)?|"
+    r"pwd?|pin|tokens?|secrets?|credentials?|creds)(?![\w-])"
+)
+NOUN_VALUE = r"(" + QUOTED + r"|(?=[^\s\"'`,;]*[A-Za-z0-9])[^\s\"'`,;]+)"
+STOPWORDS = {
+    "is", "the", "a", "required", "missing", "set", "unset", "stored", "rotated", "managed", "configured", "needed", "empty",
+    "expired", "invalid", "in", "from", "via", "env", "environment", "variable", "file", "vault", "manager", "below", "above",
+    "here", "there", "same", "an", "to", "of", "for", "and", "or", "with", "at", "on", "by", "as", "it", "its", "was", "are",
+    "be", "has", "have", "never", "not", "no", "value", "values", "name", "names", "field",
+}
+CLI_SECRET_FLAGS = (
+    r"\bsshpass\b[^\n|;&]*?\s-[pP]\s*",
+    r"\bredis-cli\b[^\n|;&]*?\s-a\s*",
+    r"\b(?:docker|podman|helm|nerdctl)\b[^\n|;&]*?\blogin\b[^\n|;&]*?\s-p\s*",
+    r"\bl?ftp\b[^\n|;&]*?\s-u\s*[^\s,]+,",
+    r"\bzip\b[^\n|;&]*?\s-P\s*",
+    r"\b7za?\b[^\n|;&]*?\s-p(?=\S)",
+    r"\s-(?:src|dest)?(?:store|key)pass\s+",
+)
 ENV_SKIP_DIRS = {"node_modules", ".git"}
 ENV_MAX_DEPTH = 3
 
@@ -69,6 +89,16 @@ def _bare_letters(match: "re.Match[str]") -> str:
     return _letters(match) if random and not value.lower().endswith(WORD_ENDINGS) else match.group(0)
 
 
+def _noun_value(match: "re.Match[str]") -> str:
+    prefix, value = match.group(1), match.group(2)
+    if value[:1] in "\"'":
+        return _redact_value(prefix, value)
+    core = value.rstrip(".!?:)")
+    if core.lower() in STOPWORDS or core.startswith("[REDACTED") or PLACEHOLDER.fullmatch(core):
+        return match.group(0)
+    return prefix + R + value[len(core) :]
+
+
 def _always(match: "re.Match[str]") -> str:
     return _redact_value(match.group(1), match.group(2))
 
@@ -91,7 +121,9 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
             r"(?i)(\baws[^\n]{0,60}?(?:key|secret)[^\n]{0,40}?)(?<![A-Za-z0-9/+])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])",
             r"\1" + R,
         ),
-        (r"(?i)(--(?:password|passwd|token|secret|api[_-]?key)(?:=|\s+))(" + QUOTED + r"|[^\s\"']+)", _always),
+        (r"(?i)(--(?:[a-z]+-)?(?:password|passwd|pass|token|secret|api[_-]?key)(?:=|\s+))(" + QUOTED + r"|[^\s\"']+)", _always),
+        *((r"(" + flag + r")(" + QUOTED + r"|[^\s\"']+)", _always) for flag in CLI_SECRET_FLAGS),
+        (r"(\bhtpasswd\b[^\n|;&]*?\s-[A-Za-z]*b[A-Za-z]*\s[^\n|;&]*\s)([^\s|;&]+)(?=\s*(?:[|;&\n]|$))", _always),
         (r"(?i)(\bmysql(?:dump|admin)?\b[^\n|;&]*?\s-p\s*)(?![-\s])([^\s\"']+)", _always),
         (r"(?i)(\b(?:curl|wget|http)\b[^\n|;&]*?\s(?:-u\s*|--(?:proxy-)?user(?:=|\s+)))(" + QUOTED + r"|[^\s\"']+)", _always),
         (r"(?i)(\b(?:proxy-)?authorization[\"']?\s*[:=]\s*(?:[A-Za-z]+\s+)?)(" + QUOTED + r"|[^\s\"',;]+)", _always),
@@ -115,6 +147,11 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
             _always,
         ),
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),
+        (r"(?<![A-Za-z0-9])(?=[A-F0-9]*[0-9])[A-F0-9]{32,}(?![A-Za-z0-9])", R),
+        (r"(?i)(" + SECRET_NOUN + r"\s+for\b[^.\n]{0,40}?\s(?:is|=|:)\s*)" + NOUN_VALUE, _noun_value),
+        (r"(?i)(" + SECRET_NOUN + r"(?:\s+(?:is|was|are)\s+|\s*[:=]\s*|\s+))" + NOUN_VALUE, _noun_value),
+        (r"(?i)(\bwith\s+)" + NOUN_VALUE + r"(?=\s+as\s+(?:(?:the|a|an|my|our|your)\s+)?(?:\w+\s+)?" + SECRET_NOUN + ")", _noun_value),
+        (r"(?i)(\blogins?\b[\s:=]*(?:is\s+)?[\w.@-]+\s*[/:]\s*)" + NOUN_VALUE, _noun_value),
     )
 )
 ENTROPY_CANDIDATE = re.compile(r"[A-Za-z0-9+/=_-]{24,}")

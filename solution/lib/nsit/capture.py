@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import re
+import secrets
 import shlex
 import shutil
 from pathlib import Path
@@ -32,6 +35,7 @@ PLAIN_ARG = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*"|\\')*""
 PIPE_FILTER = re.compile(r"\s*\|\s*(?:head|tail|wc)(?:\s+(?:-n\s*\d+|-\d+|-[lwc]))*\s*$")
 CREATED = "rules_created"
 PROMPT_NAMES = "prompt_names"
+NAME_SALT = "name_salt"
 NAME_PROMPTS = 5
 NAME = re.compile(r"\b[A-Z][a-z]+\b")
 STARTERS = {"the", "we", "you", "it", "this", "that", "please", "use", "never", "always", "don", "do", "make", "let", "our",
@@ -90,6 +94,10 @@ def done_sentence(sentences: List[str]) -> str:
     return next((s for s in sentences if not s.endswith("?") and DONE.search(CONDITION_CLAUSE.sub("", s))), "")
 
 
+def name_hash(salt: str, word: str) -> str:
+    return hmac.new(salt.encode(), word.lower().encode(), hashlib.sha256).hexdigest()[:16]
+
+
 def own_nsit() -> bool:
     # hook PATH lacks plugin bin/; reject only a shadowing nsit
     found = shutil.which("nsit")
@@ -97,9 +105,9 @@ def own_nsit() -> bool:
 
 
 def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
-    clean = redact.scrub(event.get("prompt") or "", str(ctx.root))
-    names = {m.group() for sentence in sentences_of(clean) for m in NAME.finditer(sentence)
-             if not (m.start() == 0 and m.group().lower() in STARTERS) and not redact.contains_secret(m.group(), str(ctx.root))}
+    salt = ctx.state.setdefault(NAME_SALT, secrets.token_hex(8))
+    names = {name_hash(salt, m.group()) for sentence in sentences_of(event.get("prompt") or "") for m in NAME.finditer(sentence)
+             if not (m.start() == 0 and m.group().lower() in STARTERS)}
     ctx.state[PROMPT_NAMES] = [*ctx.state.get(PROMPT_NAMES, [])[1 - NAME_PROMPTS:], sorted(names)]
     prompt = CHITCHAT.sub(" ", event.get("prompt") or "")
     every = sentences_of(prompt)
@@ -108,7 +116,7 @@ def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
     nudges = []
     if correction:
         nudges.append(
-            f'never-say-it-twice: if "{correction[:160]}" corrects a repeated mistake, the broken rule is a CLAUDE.md '
+            "never-say-it-twice: if the user's prompt corrects a repeated mistake, the broken rule is a CLAUDE.md "
             "line or an `nsit list` item (if none exists, nsit remember it first); it gets enforced with: "
             "nsit enforce --rule '<line>' --tool Edit --glob '<path glob>' --level block for files, "
             f"or --tool Bash --regex '<regex>' --level block for commands. {ALONE}"
@@ -117,7 +125,7 @@ def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
         conditional = [_item_line(item) for item in _store_items(ctx)[:MAX_BRIEF_ITEMS]]
         listing = "\n".join(conditional) if conditional else "(no temporary rules are kept)"
         nudges.append(
-            f'never-say-it-twice: the user said "{done[:160]}". If that meets the condition of a kept rule, it ends '
+            "never-say-it-twice: the user said something is done. If that meets the condition of a kept rule, it ends "
             f"with `nsit expire <id>`. {ALONE} Active temporary rules:\n{listing}"
         )
     return {"additionalContext": "\n\n".join(nudges)} if nudges else None

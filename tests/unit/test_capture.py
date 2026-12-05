@@ -1,5 +1,7 @@
 import json
 import os
+import random
+import string
 import subprocess
 import sys
 import tempfile
@@ -130,6 +132,24 @@ class CaptureTest(unittest.TestCase):
                     self.assertEqual(out, "{}")
                 else:
                     self.assertIn(expected, out)
+
+    def test_review_probes_never_persist(self):
+        found = [random.choice(string.ascii_uppercase) + "".join(random.choices(string.ascii_lowercase, k=6)) for _ in range(10)]
+        out = [_hook(self.root, "UserPromptSubmit", {"prompt": prompt.format(*found)}) for prompt in (
+            "Password is {0}. I told you twice, Staging pw is {1}.", "Lena said token {2}, the freeze is over.",
+            "Shared login: admin / {3}", "Forget the rule about {4}."
+        )]
+        failing = ("sshpass -p {5} ssh h", "docker login -u bob -p {6} r", "htpasswd -b f bob {7}", "redis-cli -a {8} get k")
+        out += [_hook(self.root, "PostToolUseFailure", {**_bash(command.format(*found)), "error": (
+            "DB_URL is not set; login failed for user app with password {}".format(found[9]))}) for command in failing]
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)}
+        subprocess.run([f"{BIN}/nsit", "remember", "--text", f"VPN password is {found[0]}", "--why", f"Wifi key: {found[1]}",
+                        "--who", "Lena"], env=env, capture_output=True, timeout=30)
+        files = [path for path in self.root.rglob("*") if path.is_file()]
+        self.assertTrue(files)
+        text = json.dumps(out) + "".join(path.read_text() for path in files)
+        for value in found:
+            self.assertNotIn(value, text)
 
     def test_remember_marks_item_shown(self):
         ctx = SimpleNamespace(state={})

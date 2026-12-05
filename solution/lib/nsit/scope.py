@@ -36,7 +36,7 @@ NEGATED = re.compile(r"(?:\bnot|\bnever|\binstead of|\bavoid|\bno longer)\s*$", 
 DIR_FLAGS = ("--prefix", "-C", "--cwd", "--dir", "--directory")
 POSITIVE = re.compile(r"(?i)\b(?:run|use|using|with|via|call|execute)\s*$")
 PROHIBITION = re.compile(r"(?i)\b(?:never|not|no|avoid|stop)\b|n['’]t\b")
-SENTENCE_END = re.compile(r"[.!?;](?:\s|$)")
+CLAUSE_END = re.compile(r"[.!?;,](?:\s|$)")
 Command = Union[str, List[List[str]]]
 
 
@@ -84,6 +84,7 @@ def rel_path(root: Path, cwd: Optional[str], path: str) -> Optional[str]:
 
 
 def _words(command: str) -> List[str]:
+    command = re.sub(r"&>", ">", re.sub(r"\d*>&\d+", " ", command))
     lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&()`\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -156,10 +157,14 @@ def write_targets(command: Command) -> List[str]:
         name = words[0] if words else ""
         if name == "cd":
             folder = os.path.join(folder, args[0]) if args else ""
-        elif name in ("cp", "install", "ln") and args:
+        elif name in ("cp", "install", "ln", "rsync") and args:
             found.append(args[-1])
         elif name in ("tee", "touch", "mv", "rm"):
             found += args
+        elif name == "find" and "-delete" in words:
+            found += [word for word in words[1:next((i for i, word in enumerate(words) if word[:1] in "-(!"), len(words))]]
+        elif name == "git" and args[:1] == ["clean"]:
+            found += args[1:]
         elif name == "git" and args[:1] == ["checkout"]:
             split = words.index("--") if "--" in words else len(words)
             refs = [word for word in words[words.index("checkout") + 1: split] if not word.startswith("-")]
@@ -226,8 +231,8 @@ def named_commands(text: str) -> List[List[str]]:
     masked = re.sub(r"`[^`\n]+`", lambda m: "`" + "x" * (len(m.group()) - 2) + "`", text)
     out = []
     for m in re.finditer(r"`([^`\n]+)`", text):
-        start = max((end.end() for end in SENTENCE_END.finditer(masked, 0, m.start())), default=0)
-        end = SENTENCE_END.search(masked, m.end())
+        start = max((end.end() for end in CLAUSE_END.finditer(masked, 0, m.start())), default=0)
+        end = CLAUSE_END.search(masked, m.end())
         parts = command_words(m.group(1))
         positive = POSITIVE.search(masked[start: m.start()]) and not PROHIBITION.search(masked[start: end.start() if end else None])
         if positive and len(parts) == 1:

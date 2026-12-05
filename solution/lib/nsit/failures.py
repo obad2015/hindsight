@@ -29,8 +29,18 @@ MISSING_ENV = re.compile(r"\b([A-Z][A-Z0-9]*_[A-Z0-9_]+|PATH|HOME|PORT|DEBUG|TMP
 ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|.*\berror:|npm ERR!|.*\*\*\* \[.*\] Error \d|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 
 
+CREDENTIAL_FLAG = re.compile(
+    r"(?i)(?<!\S)--?(?:[a-z]+-)*(?:pass(?:word|wd|in|out|phrase)?|pwd|token|secret|auth|creds?|credentials|api-?key|storepass|keypass)(?![a-z])"
+)
+
+
 def _normalize(command: str, root: Path) -> str:
-    return redact.scrub(" ".join(command.split()), str(root))[:200]
+    plain = " ".join(command.split())
+    clean = redact.scrub(plain, str(root))
+    if clean == plain and not CREDENTIAL_FLAG.search(plain):
+        return clean[:200]
+    words = (scope.command_words(plain) or [[]])[-1]
+    return " ".join([*words[:1], *(word for word in words[1:2] if re.fullmatch(r"[a-z][\w-]*", word)), "[args withheld]"])
 
 
 def _first_error_line(error: str) -> str:

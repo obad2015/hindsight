@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import re
 import shlex
 import sys
@@ -23,7 +24,7 @@ TOUCHED = "rules_touched"
 PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
 LITERAL_ARGS = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"(?:[^"$`\\]|\\[$`"\\])*")*""")
 ENV_SET = r"(?:^|[;&|(\n]|\bexport\b|\benv\b)\s*(?:[A-Za-z_]\w*=\S*\s+)*{}="
-TREE_WRITERS = ("rm", "git")
+TREE_WRITERS = ("rm", "git", "mv", "find", "rsync")
 EVERY_FILE = re.compile(r"\*\*|\*(?:\.(?:[jt]sx?|mjs|cjs|py|go|rs|rb|java|kt|swift|c|cc|cpp|h|cs|php|vue|svelte|s?css|html))?")
 
 
@@ -73,7 +74,7 @@ def _hits(matcher: dict, root: Path, event: dict, parts: list) -> bool:
     return any(rel == "." or (rel is not None and scope.covers(matcher["match"], rel)) for rel in rels)
 
 
-def _exempt(item: dict, words: list, root: Path, event: dict) -> bool:
+def _exempt(item: dict, words: list, root: Path, event: dict, folder: str) -> bool:
     guards = scope.guards(item)
     if any({"Bash", "any"} & set(m["tool"].split("|")) and scope.regex_hit(m["match"], " ".join(words)) for m in guards):
         return False
@@ -86,7 +87,7 @@ def _exempt(item: dict, words: list, root: Path, event: dict) -> bool:
             return True
         split = len(rest) == 2 and re.fullmatch(r"\d?>>?", rest[0])
         target = rest[1] if split else rest[0].lstrip("0123456789>") if len(rest) == 1 and re.fullmatch(r"\d?>>?.+", rest[0]) else ""
-        rel = scope.rel_path(root, event.get("cwd"), target) if target else None
+        rel = scope.rel_path(root, event.get("cwd"), os.path.join(folder, target)) if target else None
         if rel and any(scope.glob_match(glob, rel) for glob in files):
             return True
     return False
@@ -144,9 +145,9 @@ def _shared(item: dict, sentence: str) -> int:
 def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
     command = (event.get("tool_input") or {}).get("command") or ""
     active = [i for i in ctx.memory["items"] if i["status"] == "active"]
-    asked = str(ctx.state.get(USER_LIFT) or "")
+    asked = ctx.state.get(USER_LIFT) or {}
     lifted = _lift_attempt(command, active)
-    if lifted and all(_shared(item, asked) for item in lifted):
+    if lifted and all(asked.get(item["id"]) for item in lifted):
         return None
     if lifted:
         return {"permissionDecision": "deny", "permissionDecisionReason": "never-say-it-twice: only the user can lift a rule."}
@@ -157,12 +158,11 @@ def _on_bash_nsit(event: dict, ctx) -> Optional[dict]:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: adding a guard"}
     if argv[1:2] == ["expire"] and argv[2:] in [[made] for made in ctx.state.get(capture.CREATED, [])]:
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: undoing its own new rule"}
-    said = _said(str(ctx.state.get(USER_DONE) or ""))
-    temporary = [[i["id"]] for i in active if i.get("until") and not _blocking(i) and _done_names(i) & said]
+    temporary = [[i["id"]] for i in active if i["id"] in ctx.state.get(USER_DONE, []) and not _blocking(i)]
     if argv[1:2] in (["expire"], ["forget"]) and argv[2:] in temporary:
         ctx.state.pop(USER_DONE)
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: the user said it is done"}
-    named = [[i["id"]] for i in active if not _blocking(i) and _shared(i, asked) >= 2]
+    named = [[i["id"]] for i in active if not _blocking(i) and asked.get(i["id"], 0) >= 2]
     if argv[1:2] in (["expire"], ["forget"]) and argv[2:] in named:
         ctx.state.pop(USER_LIFT)
         return {"permissionDecision": "allow", "permissionDecisionReason": "never-say-it-twice: the user asked to drop it"}
@@ -179,7 +179,7 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
     for item in ctx.memory["items"]:
         if item["status"] != "active":
             continue
-        kept = [part for part in parts if not _exempt(item, part, ctx.root, event)]
+        kept = [part for part, (_, folder) in zip(parts, scope.part_dirs(parts)) if not _exempt(item, part, ctx.root, event, folder)]
         hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, event, kept)]
         if not hit:
             continue
@@ -220,11 +220,11 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
     sentences = capture.sentences_of(prompt)
     lift = next((sentence for sentence in sentences
                  if (match := LIFT.search(sentence)) and not NEGATION.search(sentence[:match.start()])), "")
-    for key, said in ((USER_LIFT, lift), (USER_DONE, capture.done_sentence(sentences))):
-        if said:
-            ctx.state[key] = said
-        else:
-            ctx.state.pop(key, None)
+    done = _said(capture.done_sentence(sentences))
+    active = [i for i in ctx.memory["items"] if i["status"] == "active"]
+    shared = {i["id"]: _shared(i, lift) for i in active} if lift else {}
+    ctx.state[USER_LIFT] = {item_id: score for item_id, score in shared.items() if score}
+    ctx.state[USER_DONE] = [i["id"] for i in active if i.get("until") and _done_names(i) & done]
     if not capture.CORRECTION.search(prompt):
         return None
     guarded = [i for i in ctx.memory["items"] if i["status"] == "active" and scope.guards(i)]
