@@ -62,7 +62,7 @@ class CaptureTest(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
 
     def test_prefilter(self):
-        ctx = SimpleNamespace(memory={"items": []}, state={})
+        ctx = SimpleNamespace(memory={"items": []}, state={}, root=self.root)
         for prompt, kind in PROMPTS.items():
             with self.subTest(prompt):
                 out = capture._user_prompt_submit({"prompt": prompt}, ctx) or {}

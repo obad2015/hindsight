@@ -22,7 +22,10 @@ HOLD = {"text": "Leave src/notify alone", "until": {"type": "manual", "arg": "em
         "scope": {"paths": ["src/notify/**"], "commands": [], "task": []}}
 PING = {"text": "Ping Dana before touching src/billing/", "scope": {"paths": ["src/billing/**"], "commands": [], "task": []}}
 MD = {"text": "No markdown edits", "enforce": [{"tool": "Edit", "match": "*.md", "level": "remind"}]}
-NAMED = {"text": "Never hand-edit src/gen/, run `python3 gen.py`, not `cp x src/gen/`", "enforce": GEN["enforce"]}
+NAMED = {"text": "Never hand-edit src/gen/, not `cp x src/gen/`. Regenerate with `python3 gen.py`.", "enforce": GEN["enforce"]}
+FORCE = {"text": "Do not use `git push --force`", "enforce": [{"tool": "Bash", "match": "git push --force", "level": "remind"}]}
+NPM = {"text": "Don't use `npm`, use `pnpm`", "enforce": [{"tool": "Bash", "match": r"^npm\b", "level": "remind"}]}
+RM_GEN = {"text": "No rm -rf. Run `make gen` to rebuild.", "enforce": RM["enforce"]}
 BLOCK = {**GEN, "enforce": [{"tool": "Bash", "match": "^make", "level": "remind"}, {**GEN["enforce"][0], "level": "block"}]}
 
 
@@ -115,11 +118,16 @@ CASES = [
         (f"s{n}", tool("Bash", command=command), "deny:No rm -rf") for n, command in enumerate([
             "ls\nrm -rf b", "echo `rm -rf b`", "bash -c 'rm -rf b'", "sudo env X=1 rm -rf b", 'echo "$(rm -rf b)"',
             "sed -i s/a/b/ src/gen/x.ts", "echo x >> src/gen/y.ts", "cp a.ts src/gen/b.ts", "mv src/gen/a.ts old/",
-            "git checkout main -- src/gen/a.ts"])] + [
-        ("s9", tool("Bash", command="cat src/gen/x.ts"), "")]),
+            "git checkout main -- src/gen/a.ts", "git checkout main -- src", "rm -rf src"])] + [
+        ("s9", tool("Bash", command="cat src/gen/x.ts"), ""), ("s9", tool("Bash", command="cp a.ts src/"), "")]),
     ("reverts and the command the rule names pass", NAMED, [
         ("s1", tool("Bash", command="python3 gen.py > src/gen/a.ts"), ""), ("s1", tool("Bash", command="git checkout -- src/gen/a.ts"), ""),
-        ("s1", tool("Bash", command="git restore src/gen/a.ts"), ""), ("s1", tool("Bash", command="cp x src/gen/a.ts"), "deny:Ask the user")]),
+        ("s1", tool("Bash", command="git restore src/gen/a.ts"), ""), ("s1", tool("Bash", command="cp x src/gen/a.ts"), "deny:Ask the user"),
+        *[(f"s{n}", tool("Bash", command=command), "deny:Ask the user") for n, command in enumerate([
+            "python3 gen.py; cp evil 'src/gen/a b.ts'", "python3 gen.py -o x > src/gen/a.ts", "python3 gen.py > other.ts > src/gen/a.ts"], 2)]]),
+    ("a command the rule forbids is never exempt", FORCE, [("s1", tool("Bash", command="git push --force"), "deny:Ask the user")]),
+    ("prohibition sentence exempts nothing", NPM, [("s1", tool("Bash", command="npm"), "deny:Ask the user")]),
+    ("exempt part is not re-parsed", RM_GEN, [("s1", tool("Bash", command="make gen; git commit -m 'gen; rm -rf old'"), "")]),
     ("bash regex per subcommand, quotes respected", RM, [
         ("s1", tool("Bash", command="echo 'a && rm -rf b'"), ""), ("s1", tool("Bash", command="cd x && rm -rf b"), "deny:No rm -rf")]),
 ]

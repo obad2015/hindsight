@@ -13,7 +13,7 @@ NOT_REDACTED = r"(?!\[REDACTED)"
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASS|AUTH")
 PLAIN_VALUE = re.compile(r"[A-Za-z_-]+|\d+")
 KEY_NAMES = r"(?:api|access|deploy|secret|private|signing|encryption|master)[_ -]?key"
-KV_NAMES = r"(?:password|passwd|pwd|secret|token|" + KEY_NAMES + r"|auth|authorization|credentials?)"
+KV_NAMES = r"(?:password|passwd|pwd|(?<![a-z])pass(?![a-z])|secret|token|" + KEY_NAMES + r"|auth|authorization|credentials?)"
 PROSE_NAMES = r"(?:password|passwd|pwd|token|secret|" + KEY_NAMES + r"|key|credentials?|auth)"
 LETTER_NAMES = r"(?:password|passphrase|pass|pin|access code|invite (?:key|code)|key|secret)"
 COMMON_WORDS = {
@@ -22,6 +22,7 @@ COMMON_WORDS = {
     "documented", "something", "personal", "important", "supposed", "expiring", "disabled", "readonly",
 }
 WORD_ENDINGS = ("tion", "tions", "ment", "ments", "ness", "able", "ible", "ity", "ance", "ence", "ings", "ized", "ised", "ers")
+LOGIN_NAMES = r"(?:login|user(?:name)?|admin|credentials?|password|account)"
 QUOTED = r"\"[^\"\n]*\"|'[^'\n]*'"
 PLACEHOLDER = re.compile(r"(?i)<[^<>]*>?|\$\{?\w+\}?|\.{3,}|\*{3,}|x{3,}|changeme|your[-_][\w-]+")
 ENV_SKIP_DIRS = {"node_modules", ".git"}
@@ -105,8 +106,12 @@ PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], 
         ),
         (r"(?i)(\b(?:pass|password|passwd|passphrase)\s+)([A-Za-z0-9!@#$%^&*]{8,})(?![\w-])", _bare_letters),
         (
-            r"(?i)(\b(?:login|user(?:name)?|admin|credentials?|password|account)\b(?:[^\n/:]{0,40}?[\w.@-])?(?:\s+/\s+|:))"
+            r"(?i)(\b" + LOGIN_NAMES + r"\b[^\n/:]{0,40}?(?<![\w.@-])[A-Za-z][\w.@-]*(?:\s+/\s+|\s*:\s*))"
             r"((?=[^\s/:]*[A-Za-z])(?=[^\s/:]*\d)[^\s\"'`,;/:]{8,})(?![/:])",
+            _always,
+        ),
+        (
+            r"(?i)(\b" + LOGIN_NAMES + r":)((?=[^\s/:]*(?:[A-Za-z]\d+[A-Za-z]|[!@#$%^&*+=~]))[^\s\"'`,;/:]{8,})(?![/:])",
             _always,
         ),
         (r"(?<![A-Za-z0-9])(?=[a-z0-9]*[0-9])[a-z0-9]{32,}(?![A-Za-z0-9])", R),

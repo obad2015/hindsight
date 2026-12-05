@@ -22,6 +22,8 @@ USER_DONE = "user_said_done"
 TOUCHED = "rules_touched"
 PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
 LITERAL_ARGS = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"(?:[^"$`\\]|\\[$`"\\])*")*""")
+ENV_SET = r"(?:^|[;&|(\n]|\bexport\b|\benv\b)\s*(?:[A-Za-z_]\w*=\S*\s+)*{}="
+TREE_WRITERS = ("rm", "git")
 EVERY_FILE = re.compile(r"\*\*|\*(?:\.(?:[jt]sx?|mjs|cjs|py|go|rs|rb|java|kt|swift|c|cc|cpp|h|cs|php|vue|svelte|s?css|html))?")
 
 
@@ -48,23 +50,44 @@ def suggest_matchers(text: str, paths: list) -> list:
     return named
 
 
-def _hits(matcher: dict, root: Path, event: dict) -> bool:
+def _hits(matcher: dict, root: Path, event: dict, parts: list) -> bool:
     tool = event.get("tool_name")
     tool_input = event.get("tool_input") or {}
     wanted = set(matcher["tool"].split("|")) | ({*scope.FILE_TOOLS, "Bash"} if "any" in matcher["tool"] else set())
     command = tool_input.get("command") or ""
     if tool == "Bash" and "Bash" in wanted:
-        if any(re.search(rf"(?<![\w$]){re.escape(name)}=", command) for name in matcher.get("env", [])):
+        if any(re.search(ENV_SET.format(re.escape(name)), command) for name in matcher.get("env", [])):
             return False
         return any(scope.regex_hit(matcher["match"], part)
                    and matcher.get("dir") in (None, scope.rel_path(root, event.get("cwd"), folder))
-                   for part, folder in scope.part_dirs(command))
+                   for part, folder in scope.part_dirs(parts))
     if not wanted & set(scope.FILE_TOOLS):
         return False
-    paths = [scope.file_path(tool_input)] if tool in scope.FILE_TOOLS else scope.write_targets(command) if tool == "Bash" else []
+    paths = [scope.file_path(tool_input)] if tool in scope.FILE_TOOLS else scope.write_targets(parts) if tool == "Bash" else []
     for path in filter(None, paths):
         rel = scope.rel_path(root, event.get("cwd"), path)
         if rel is not None and scope.glob_match(matcher["match"], rel + "/" * (root / rel).is_dir()):
+            return True
+    trees = [target for words in parts if words[0] in TREE_WRITERS for target in scope.write_targets([words])] if tool == "Bash" else []
+    rels = (scope.rel_path(root, event.get("cwd"), target) for target in trees)
+    return any(rel == "." or (rel is not None and scope.covers(matcher["match"], rel)) for rel in rels)
+
+
+def _exempt(item: dict, words: list, root: Path, event: dict) -> bool:
+    guards = scope.guards(item)
+    if any({"Bash", "any"} & set(m["tool"].split("|")) and scope.regex_hit(m["match"], " ".join(words)) for m in guards):
+        return False
+    files = [m["match"] for m in guards if set(m["tool"].split("|")) - {"Bash"}]
+    for named in scope.named_commands(item["text"]):
+        rest = words[len(named):]
+        if words[: len(named)] != named:
+            continue
+        if not rest:
+            return True
+        split = len(rest) == 2 and re.fullmatch(r"\d?>>?", rest[0])
+        target = rest[1] if split else rest[0].lstrip("0123456789>") if len(rest) == 1 and re.fullmatch(r"\d?>>?.+", rest[0]) else ""
+        rel = scope.rel_path(root, event.get("cwd"), target) if target else None
+        if rel and any(scope.glob_match(glob, rel) for glob in files):
             return True
     return False
 
@@ -151,15 +174,13 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         gate = _on_bash_nsit(event, ctx)
         if gate:
             return gate
-    parts = scope.subcommands((event.get("tool_input") or {}).get("command") or "")
+    parts = scope.command_words((event.get("tool_input") or {}).get("command") or "")
     reasons, notes, lifts, broken, attempted = [], [], [], [], []
     for item in ctx.memory["items"]:
         if item["status"] != "active":
             continue
-        named = scope.named_commands(item["text"])
-        kept = [part for part in parts if not any(part == n or part.startswith(n + " ") for n in named)]
-        probe = event if kept == parts else {**event, "tool_input": {**event["tool_input"], "command": "\n".join(kept)}}
-        hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, probe)]
+        kept = [part for part in parts if not _exempt(item, part, ctx.root, event)]
+        hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, event, kept)]
         if not hit:
             continue
         specific = max(len(re.sub(r"[*?{}]", "", match)) for match in hit)

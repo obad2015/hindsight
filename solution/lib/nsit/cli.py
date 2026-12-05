@@ -8,13 +8,17 @@ from typing import List
 
 from nsit import capture, checks, doctor, enforce, expiry, failures, grammar, redact, render, scope, store
 
+WHO_FILLER = {"from", "the", "in", "team", "of", "and", "at", "on", "our", "my", "for", "a", "an"}
+
 
 def _remember(root, args) -> int:
     root_str = str(root)
-    said = store.latest_state(root).get(capture.PROMPT_WORDS)
-    who = args.who if said is None or set(re.findall(r"[a-z]+", (args.who or "").lower())) & set(said) else None
+    said = store.latest_state(root).get(capture.PROMPT_NAMES)
+    named = {name.lower() for names in said or [] for name in names}
+    asked = set(re.findall(r"[a-z]+", (args.who or "").lower())) - WHO_FILLER
+    who = args.who if said is None or (asked and asked <= named) else None
     if args.who and not who:
-        print(f"nsit: --who {args.who} dropped, the user's prompt does not name them; using the git user")
+        print(f"nsit: --who {args.who} dropped, the user's recent prompts do not name them; using the git user")
     raw = {
         "text": args.text,
         "why": args.why,

@@ -45,6 +45,8 @@ SECRETS = [
     ("bare_pass_mixed", "db user app, pass " + "hunter2xk!" + " host h", "hunter2xk!"),
     ("user_slash_pass", "use the staging login admin / " + "Tr0ub4dor-x9", "Tr0ub4dor-x9"),
     ("user_colon_pass", "log in as user:" + "hunt3r2024x", "hunt3r2024x"),
+    ("user_spaced_colon", "user root : " + "p4ssw0rdZ", "p4ssw0rdZ"),
+    ("pass_suffix", "DEPLOY_PASS=" + "correcthorsebattery", "correcthorsebattery"),
 ]
 
 READABLE = [
@@ -66,6 +68,8 @@ READABLE = [
     "the key is supplied via the DEPLOY_TOKEN env var",
     "the password is rotated weekly",
     "the admin panel is at admin/dashboard-v2",
+    "account 1 / build2024a",
+    "user:abc12345",
 ]
 
 

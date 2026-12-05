@@ -24,7 +24,7 @@ PROJECT_SCRIPT = re.compile(
 )
 PIPE_TAIL = re.compile(r"(?:\s*(?<!\|)\|(?!\|)\s*[^|;&]+)+$")
 MAKE_ERROR = re.compile(r"\*\*\* \[(?:\S*:\d+: )?([^\]\s]+)\] Error \d")
-MISSING_ENV = re.compile(r"\b([A-Z][A-Z0-9_]{2,})['\"]?\s+(?:is not set|must be set|is required|is undefined|not set)\b"
+MISSING_ENV = re.compile(r"\b([A-Z][A-Z0-9]*_[A-Z0-9_]+|PATH|HOME|PORT|DEBUG|TMPDIR|PYTHONPATH|GOPATH)['\"]?\s+(?:is not set|must be set|is required|is undefined|not set)\b"
                          r"|environment variable\s+['\"]?([A-Z][A-Z0-9_]{2,})")
 ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|.*\berror:|npm ERR!|.*\*\*\* \[.*\] Error \d|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 

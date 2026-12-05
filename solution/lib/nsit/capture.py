@@ -31,7 +31,12 @@ AUTO_ALLOW = ("remember", "list", "why", "learn", "doctor")
 PLAIN_ARG = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"[^"$`\\]*"|\\')*""")
 PIPE_FILTER = re.compile(r"\s*\|\s*(?:head|tail|wc)(?:\s+(?:-n\s*\d+|-\d+|-[lwc]))*\s*$")
 CREATED = "rules_created"
-PROMPT_WORDS = "prompt_words"
+PROMPT_NAMES = "prompt_names"
+NAME_PROMPTS = 5
+NAME = re.compile(r"\b[A-Z][a-z]+\b")
+STARTERS = {"the", "we", "you", "it", "this", "that", "please", "use", "never", "always", "don", "do", "make", "let", "our",
+            "my", "from", "for", "in", "on", "if", "when", "and", "but", "so", "also", "add", "fix", "run", "keep", "no",
+            "ok", "hey", "now", "then", "what", "why", "how", "can", "should", "just", "after", "before", "once"}
 OWN_NSIT = Path(__file__).resolve().parents[2] / "bin" / "nsit"
 
 CHITCHAT = re.compile(r"\b(?:never ?mind|don['’]?t worry|no worries|don['’]?t bother)\b", re.I)
@@ -92,7 +97,10 @@ def own_nsit() -> bool:
 
 
 def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
-    ctx.state[PROMPT_WORDS] = sorted(set(re.findall(r"[a-z]+", (event.get("prompt") or "").lower())))
+    clean = redact.scrub(event.get("prompt") or "", str(ctx.root))
+    names = {m.group() for sentence in sentences_of(clean) for m in NAME.finditer(sentence)
+             if not (m.start() == 0 and m.group().lower() in STARTERS) and not redact.contains_secret(m.group(), str(ctx.root))}
+    ctx.state[PROMPT_NAMES] = [*ctx.state.get(PROMPT_NAMES, [])[1 - NAME_PROMPTS:], sorted(names)]
     prompt = CHITCHAT.sub(" ", event.get("prompt") or "")
     every = sentences_of(prompt)
     correction = next((sentence for sentence in every if CORRECTION.search(sentence)), "")

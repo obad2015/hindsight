@@ -6,7 +6,7 @@ import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, Union
 
 from nsit import render, store
 
@@ -34,6 +34,10 @@ AWK_WRITES = re.compile(r"[>|]|\bsystem\b|\bgetline\b|^-i|^--inplace")
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
 NEGATED = re.compile(r"(?:\bnot|\bnever|\binstead of|\bavoid|\bno longer)\s*$", re.I)
 DIR_FLAGS = ("--prefix", "-C", "--cwd", "--dir", "--directory")
+POSITIVE = re.compile(r"(?i)\b(?:run|use|using|with|via|call|execute)\s*$")
+PROHIBITION = re.compile(r"(?i)\b(?:never|not|no|avoid|stop)\b|n['’]t\b")
+SENTENCE_END = re.compile(r"[.!?;](?:\s|$)")
+Command = Union[str, List[List[str]]]
 
 
 def expand(pattern: str) -> List[str]:
@@ -139,9 +143,9 @@ def _in_place(words: List[str]) -> List[str]:
     return files if script_given else files[1:]
 
 
-def write_targets(command: str) -> List[str]:
+def write_targets(command: Command) -> List[str]:
     targets, folder = [], ""
-    for words in command_words(command):
+    for words in command_words(command) if isinstance(command, str) else command:
         found = []
         redirects = [i for i, word in enumerate(words) if re.fullmatch(r"\d*>>?\|?.*", word)]
         for index in redirects:
@@ -218,13 +222,22 @@ def deny_reason(item: dict) -> str:
             "re-run only if their request clearly overrides the rule.")
 
 
-def named_commands(text: str) -> List[str]:
-    return [m.group(1).strip() for m in re.finditer(r"`([^`\n]+)`", text) if not NEGATED.search(text[: m.start()])]
+def named_commands(text: str) -> List[List[str]]:
+    masked = re.sub(r"`[^`\n]+`", lambda m: "`" + "x" * (len(m.group()) - 2) + "`", text)
+    out = []
+    for m in re.finditer(r"`([^`\n]+)`", text):
+        start = max((end.end() for end in SENTENCE_END.finditer(masked, 0, m.start())), default=0)
+        end = SENTENCE_END.search(masked, m.end())
+        parts = command_words(m.group(1))
+        positive = POSITIVE.search(masked[start: m.start()]) and not PROHIBITION.search(masked[start: end.start() if end else None])
+        if positive and len(parts) == 1:
+            out.append(parts[0])
+    return out
 
 
-def part_dirs(command: str) -> List[Tuple[str, str]]:
+def part_dirs(command: Command) -> List[Tuple[str, str]]:
     out, folder = [], ""
-    for words in command_words(command):
+    for words in command_words(command) if isinstance(command, str) else command:
         given = [words[i + 1] for i, word in enumerate(words[:-1]) if word in DIR_FLAGS]
         given += [word.split("=", 1)[1] for word in words if word.split("=", 1)[0] in DIR_FLAGS and "=" in word]
         out.append((" ".join(words), os.path.join(folder, *given[:1])))
@@ -326,7 +339,7 @@ def _rule_globs(text: str) -> List[str]:
     return [glob.strip(" \t-\"'") for glob in raw if glob.strip(" \t-\"'")]
 
 
-def _covers(glob: str, rel: str) -> bool:
+def covers(glob: str, rel: str) -> bool:
     return glob_match(glob, rel) or any(re.split(r"[*?]", alt.strip().removeprefix("./"))[0].startswith(rel + "/") for alt in expand(glob))
 
 
@@ -340,7 +353,7 @@ def why(root: Path, path: str) -> int:
     for rule_file in sorted(rules_dir.rglob("*.md")) if rules_dir.is_dir() else ():
         text = "\n".join(render.read_lines(rule_file))
         globs = _rule_globs(text)
-        if globs and not any(_covers(glob, rel) for glob in globs):
+        if globs and not any(covers(glob, rel) for glob in globs):
             continue
         body = text.split("---", 2)[2] if globs else text
         out.append(f"{rule_file.relative_to(root)} ({'paths: ' + ', '.join(globs) if globs else 'always loaded'})")
@@ -350,10 +363,10 @@ def why(root: Path, path: str) -> int:
         out.append("CLAUDE.md (global, managed by nsit)")
         out += [f"  {line}" for line in lines[lines.index(render.START) + 1 : lines.index(render.END)]]
     for item in store.active(root):
-        matchers = [m for m in guards(item)[::-1] if "Bash" not in m["tool"] and _covers(m["match"], rel)]
+        matchers = [m for m in guards(item)[::-1] if "Bash" not in m["tool"] and covers(m["match"], rel)]
         matcher = max(matchers, key=lambda m: m["level"] == "block", default=None)
         enforced = matcher is not None
-        scoped = item["target"] == "store_only" and any(_covers(glob, rel) for glob in item["scope"]["paths"])
+        scoped = item["target"] == "store_only" and any(covers(glob, rel) for glob in item["scope"]["paths"])
         if enforced or scoped:
             level = "block" if item["violations"] >= 2 else matcher["level"] if enforced else ""
             guard = f", {level} on {matcher['match']}, {item['violations']} violations" if enforced else ""

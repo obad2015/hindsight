@@ -11,7 +11,7 @@ from pathlib import Path
 
 LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
 sys.path.insert(0, str(LIB))
-from nsit import failures, hookmain, store  # noqa: E402
+from nsit import doctor, failures, hookmain, stale, store  # noqa: E402
 
 TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
 GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
@@ -173,6 +173,8 @@ class ExpiryFailTest(unittest.TestCase):
             self.assertNotIn("deny", self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": command}}, "s4"))
         denied = self.hook("PreToolUse", bash, "s2")
         self.assertIn('"permissionDecision": "deny"', denied)
+        self.assertIn("deny", self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "echo TEST_DB_URL=x; npm test"}}, "s5"))
+        self.assertEqual(failures.MISSING_ENV.findall("API is required. TEST is not set"), [])
         self.sh("printf 'test:\\n' > Makefile")
         self.assertNotIn("stale", self.hook("SessionStart", {}, "s3"))
 
@@ -205,6 +207,13 @@ class ExpiryFailTest(unittest.TestCase):
         (self.root / "package.json").write_text('{"scripts": {"deploy": "x"}}')
         self.hook("SessionStart", {})
         self.assertFalse(any(TOKEN in path.read_text() for path in (self.root / ".claude/nsit").rglob("*") if path.is_file()))
+
+    def test_output_paths_skipped_and_doctor_saves_nothing(self):
+        (self.root / "CLAUDE.md").write_text("- Build: `tsc src/a.ts --outDir dist/x -o out/y.js`, docs `mkdocs build -d site/`.\n")
+        self.assertEqual([ref.token for ref in stale.refs(self.root, self.root / "CLAUDE.md")], ["src/a.ts"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            doctor.run(self.root)
+        self.assertFalse((self.root / ".claude/nsit/stale.json").exists())
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ PM_BUILTINS = {"install", "i", "add", "remove", "rm", "ci", "exec", "dlx", "why"
                "workspace", "workspaces", "global", "bin", "node"}
 MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.%/ -]+?)\s*::?(?!=)", re.M)
 MAKE_INCLUDE = re.compile(r"^-?s?include\s", re.M)
+OUTPUT_FLAG = re.compile(r"-[od]|--out[\w-]*")
 MOVE_TOOLS = ("mv", "git mv", "rm", "git rm", "rmdir")
 BANNER_LINES, REFLAG_SESSIONS = 3, 3
 
@@ -86,8 +87,10 @@ def refs(root: Path, path: Path) -> List[Ref]:
             elif _pathlike(token, base, True):
                 found.append(Ref(rel, number, token, base, False))
             elif " " in token:
-                found += [Ref(rel, number, word, base, False) for word in token.split()
-                          if not word.startswith("-") and _pathlike(word, base, True)]
+                words = token.split()
+                found += [Ref(rel, number, word, base, False) for index, word in enumerate(words)
+                          if not word.startswith("-") and not OUTPUT_FLAG.fullmatch(words[index - 1] if index else "")
+                          and _pathlike(word, base, True)]
         bare = BACKTICK.sub(" ", line)
         found += [Ref(rel, number, m.group(1).rstrip("."), base, False) for m in BARE_PATH.finditer(bare)
                   if _pathlike(m.group(1).rstrip("."), base, False)]
@@ -251,7 +254,7 @@ def _hint(new: str, ref: Ref, root: Path) -> str:
 
 
 def scan(root: Path, shown: List[str], related: Optional[List[str]] = None, moves: Optional[Dict[str, str]] = None,
-         files: Optional[List[Path]] = None, commands_only: bool = False) -> List[str]:
+         files: Optional[List[Path]] = None, commands_only: bool = False, save: bool = True) -> List[str]:
     saved = _load(root)
     data = copy.deepcopy(saved)
     snapshot = saved["paths"]
@@ -293,7 +296,7 @@ def scan(root: Path, shown: List[str], related: Optional[List[str]] = None, move
         shown.append(key)
         new = _moved_to(known[0], renames, tree, snapshot)
         out.append(f"{ref.file} line {ref.line} points at `{ref.token}` which no longer exists{_hint(new, ref, root) if new else ''}.")
-    if data != saved:
+    if save and data != saved:
         store.write_json(store.nsit_dir(root) / "stale.json", redact.scrub_obj(data, str(root)))
     return out
 

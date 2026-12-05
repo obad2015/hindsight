@@ -209,7 +209,7 @@ def proposals(root: Path, usage: dict, pairwise: bool = True) -> List[Proposal]:
 
 def run(root: Path) -> int:
     found = proposals(root, load_usage(root))
-    found += [Proposal("stale", line, "fix the line in place") for line in stale.scan(root, [])]
+    found += [Proposal("stale", line, "fix the line in place") for line in stale.scan(root, [], save=False)]
     if not found:
         print("nsit doctor: nothing to clean up")
         return 0
