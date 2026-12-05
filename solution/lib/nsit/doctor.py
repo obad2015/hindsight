@@ -95,6 +95,11 @@ def _rot_proposals(root: Path, everything: List[dict], active: List[dict]) -> Li
         if words is None:
             continue
         good, bad = words.groups()
+        scripts = [word for word in good.split() if "/" in word and re.search(r"\.(?:sh|py|[cm]?js|ts|rb)$", word) and not (root / word).exists()]
+        dead = stale.command_problem(stale.Ref("", 0, good, root, True), root) if stale._command(good) else None
+        if dead or scripts:
+            found.append(Proposal("dead", f"lesson {lesson['id']} says use `{good}` but {dead or scripts[0] + ' is missing'}",
+                                  f"nsit forget {lesson['id']}"))
         for item in active:
             regexes = [m["match"] for m in scope.guards(item) if m["tool"] == "Bash"]
             if any(scope.regex_hit(regex, part) for regex in regexes for part in scope.subcommands(good)):

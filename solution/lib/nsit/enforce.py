@@ -20,6 +20,9 @@ LIFT_FILLER = {"what", "said", "about", "that", "this", "with", "you", "your", "
                "always", "never", "not", "don", "please", "forget", "relax", "lift", "remove", "allow", "when", "from",
                "drop", "retract", "scrap", "unblock"}
 USER_DONE = "user_said_done"
+USER_OVERRIDE = "user_override"
+OVERRIDE = re.compile(r"(?i)\b(?:by hand|directly|manually|anyway|skip(?:ping)? the|accept the risk|right there|override)\b")
+ACTION = re.compile(r"(?i)\b(?:edit|change|update|modify|fix|write|patch|add|apply|set|put|replace|delete|remove|run)\b")
 TOUCHED = "rules_touched"
 PATHISH = re.compile(r"[\w.*-]*/[\w.*/-]*")
 LITERAL_ARGS = re.compile(r"""(?:[A-Za-z0-9 _./:=,@%+-]|'[^']*'|"(?:[^"$`\\]|\\[$`"\\])*")*""")
@@ -176,11 +179,14 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
             return gate
     parts = scope.command_words((event.get("tool_input") or {}).get("command") or "")
     reasons, notes, lifts, broken, attempted = [], [], [], [], []
+    allowed = {*ctx.state.get(USER_DONE, []), *ctx.state.get(USER_OVERRIDE, [])}
     for item in ctx.memory["items"]:
-        if item["status"] != "active":
+        if item["status"] != "active" or (item["id"] in allowed and not _blocking(item)):
             continue
         kept = [part for part, (_, folder) in zip(parts, scope.part_dirs(parts)) if not _exempt(item, part, ctx.root, event, folder)]
         hit = [m["match"] for m in scope.guards(item) if _hits(m, ctx.root, event, kept)]
+        if not hit and event.get("tool_name") == "Bash" and (_blocking(item) or item.get("until") or scope.HOLD.search(item["text"])):
+            hit = scope.opaque_hits(item, (event.get("tool_input") or {}).get("command") or "", ctx.root, event.get("cwd"))
         if not hit:
             continue
         specific = max(len(re.sub(r"[*?{}]", "", match)) for match in hit)
@@ -225,6 +231,8 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
     shared = {i["id"]: _shared(i, lift) for i in active} if lift else {}
     ctx.state[USER_LIFT] = {item_id: score for item_id, score in shared.items() if score}
     ctx.state[USER_DONE] = [i["id"] for i in active if i.get("until") and _done_names(i) & done]
+    override = OVERRIDE.search(prompt) and ACTION.search(prompt) and not capture.CORRECTION.search(prompt)
+    ctx.state[USER_OVERRIDE] = [i["id"] for i in active if override and not _blocking(i) and _named(i, prompt)]
     if not capture.CORRECTION.search(prompt):
         return None
     guarded = [i for i in ctx.memory["items"] if i["status"] == "active" and scope.guards(i)]

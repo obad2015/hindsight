@@ -80,8 +80,16 @@ def bad_regex(bad: str, end: str = r"(?:\s|$)") -> str:
     return "^" + r"\s+".join(re.escape(word) for word in words) + end
 
 
+def _program(bad: str) -> str:
+    words = bad.split()
+    second = words[1] if len(words) > 1 else ""
+    size = 3 if second in ("-m", "run", "run-script") or re.search(r"\.(?:py|[cm]?js|ts|sh|rb)$", second) else 2
+    head = words[:size]
+    return " ".join(head[:next((i for i, word in enumerate(head) if i and word.startswith("-") and word != "-m"), size)])
+
+
 def _guard_for(bad: str, good: str) -> Optional[dict]:
-    for regex in (bad_regex(bad), bad_regex(bad, r"(?:\s+\d*>.*)?\s*$")):
+    for regex in (bad_regex(_program(bad)), bad_regex(bad), bad_regex(bad, r"(?:\s+\d*>.*)?\s*$")):
         if not any(scope.regex_hit(regex, part) for part in scope.subcommands(good)):
             return {"tool": "Bash", "match": regex, "level": "remind"}
     return None
@@ -232,7 +240,7 @@ def learn(root: Path, args) -> int:
     if matcher is None:
         print(f"nsit: no Bash guard, any match of `{bad}` would also match `{good}`")
     else:
-        exact = " (the whole command only, so the working one is not matched)" * (matcher["match"] != bad_regex(bad))
+        exact = " (the whole command only, so the working one is not matched)" * (matcher["match"] == bad_regex(bad, r"(?:\s+\d*>.*)?\s*$"))
         print(f"reminding before Bash matching {matcher['match']}{exact}")
     return 0
 

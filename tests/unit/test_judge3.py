@@ -130,7 +130,7 @@ class Judge3Test(unittest.TestCase):
         store.add(self.root, {"text": "Never squash merge commits"})
         (self.root / "CLAUDE.md").write_text("- Always squash merge commits\n")
         kinds = sorted(proposal.kind for proposal in doctor.proposals(self.root, {"sessions": 0, "seen": {}}))
-        self.assertEqual(kinds, ["contradiction", "guard", "leftover", "met"])
+        self.assertEqual(kinds, ["contradiction", "dead", "guard", "leftover", "met"])
 
 
 if __name__ == "__main__":

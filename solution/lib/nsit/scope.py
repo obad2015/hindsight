@@ -37,6 +37,7 @@ DIR_FLAGS = ("--prefix", "-C", "--cwd", "--dir", "--directory")
 POSITIVE = re.compile(r"(?i)\b(?:run|use|using|with|via|call|execute)\s*$")
 PROHIBITION = re.compile(r"(?i)\b(?:never|not|no|avoid|stop)\b|n['’]t\b")
 CLAUSE_END = re.compile(r"[.!?;,](?:\s|$)")
+OPAQUE = re.compile(r"<<|\$\{?[A-Za-z_]|(?:^|[\s;&|(])(?:(?:python[\d.]*|node|ruby|perl|bash|sh|zsh)\s+(?:-\S+\s+)*?-[ce]?(?:\s|$)|git\s+apply\b|patch\b)")
 Command = Union[str, List[List[str]]]
 
 
@@ -162,7 +163,10 @@ def write_targets(command: Command) -> List[str]:
         elif name in ("tee", "touch", "mv", "rm"):
             found += args
         elif name == "find" and "-delete" in words:
-            found += [word for word in words[1:next((i for i, word in enumerate(words) if word[:1] in "-(!"), len(words))]]
+            roots = words[1:next((i for i, word in enumerate(words) if word[:1] in "-(!"), len(words))]
+            paths = [words[i + 1] for i, word in enumerate(words[:-1]) if word in ("-path", "-ipath")]
+            filters = paths + [words[i + 1] for i, word in enumerate(words[:-1]) if word in ("-name", "-iname")]
+            found += [os.path.join(root, f) for root in roots for f in filters] + paths if filters else roots
         elif name == "git" and args[:1] == ["clean"]:
             found += args[1:]
         elif name == "git" and args[:1] == ["checkout"]:
@@ -187,6 +191,27 @@ def write_targets(command: Command) -> List[str]:
             found += [match[1] for match in PY_OPEN.findall(words[words.index("-c") + 1])]
         targets += [os.path.join(folder, target) for target in found if target and target != "/dev/null"]
     return targets
+
+
+def opaque_text(command: str, root: Path, cwd: Optional[str]) -> str:
+    if not OPAQUE.search(command):
+        return ""
+    texts = [command]
+    for words in command_words(command):
+        if words[:1] == ["patch"] or words[:2] == ["git", "apply"]:
+            for word in words[1:]:
+                path = Path(cwd or root, word.lstrip("<"))
+                try:
+                    texts.append(path.read_text(errors="replace")[:1_000_000] if path.is_file() else "")
+                except OSError:
+                    continue
+    return "\n".join(texts)
+
+
+def opaque_hits(item: dict, command: str, root: Path, cwd: Optional[str]) -> List[str]:
+    text = opaque_text(command, root, cwd)
+    literals = {m["match"]: re.split(r"[*?{\[]", m["match"].removeprefix("./"))[0].rstrip("/") for m in guards(item) if m["tool"] != "Bash"}
+    return [glob for glob, literal in literals.items() if text and ("/" in literal or "." in literal) and literal in text]
 
 
 def read_only(command: str) -> bool:
