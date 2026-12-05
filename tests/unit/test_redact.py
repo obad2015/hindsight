@@ -110,6 +110,7 @@ READABLE = [
     "set the log level to debug",
     "use pnpm for scripts",
     "the login is broken on Safari",
+    "the key Bob gave us lives in vault",
 ]
 
 
@@ -132,6 +133,9 @@ class RedactTest(unittest.TestCase):
         for text in ("login is {}", "token set to {}", "creds => {}", "with {} as our pin", "the key for prod is {}"):
             with self.subTest(text):
                 self.assertTrue(redact.looks_like_credential(text.format("Lantern" + "pk")))
+        for text in ("the db webhook {}.", "prod DSN {} so you can test", "key " + "omyahewl", "login " + "ab12" + "cd34"):
+            with self.subTest(text):
+                self.assertTrue(redact.looks_like_credential(text.format("Harbor" + "dq")))
         for text in READABLE + ["the DSN lives in env DB_URL", "use 1Password for the creds"]:
             with self.subTest(text):
                 self.assertFalse(redact.looks_like_credential(text))

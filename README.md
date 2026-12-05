@@ -53,7 +53,7 @@ All writes stay under the project root: the nearest folder with `.claude/nsit`, 
 One scrubber, `redact.scrub`, sits at every exit: CLI input, `store.add`/`store.save`, every rendered line, session state, side files and every string of every hook output. What is still secret after scrubbing is refused or withheld.
 
 - Refusal gate: `nsit remember`/`learn` text and why, and their PreToolUse call, are checked raw, before scrubbing. A credential-shaped sentence (`the DSN is X`, `use X for the token`) is refused with "record only where it lives (e.g. 'in 1Password' or 'env DB_URL')", so nothing like `the DSN is [REDACTED]` is stored.
-- Fuzz ([secret-fuzz](docs/experiments/secret-fuzz.md), 3 seeds): 900 credential sentences, 795 refused by the gate, scrub leaks 10/900 (all bare `noun value`, e.g. `prod key Harborxj`), 1/180 end-to-end runs persisted a value; 0/600 harmless sentences refused.
+- Fuzz ([secret-fuzz](docs/experiments/secret-fuzz.md), 3 seeds): 900 credential sentences, 885 refused by the gate, scrub leaks 10/900 (all bare `noun value`, e.g. `prod key Harborxj`, all refused), 0/180 end-to-end runs persisted a value; 0/600 harmless sentences refused.
 
 - PreToolUse denies Edit/Write/Bash writes to `CLAUDE.md`, `AGENTS.md`, `.claude/rules/**` or `.claude/nsit/**` that hold a secret.
 - Prompts are never stored or quoted back: `--who` is checked against salted HMAC hashes of capitalized prompt words; drop/done prompts keep only matched rule ids.

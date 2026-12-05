@@ -38,6 +38,19 @@ Same script plus `redact.looks_like_credential(raw text)`, seeds 7, 11, 23, work
 
 - All 10 leaks are the bare `noun value` connector (`key omyahewl`, `prod DSN Sunflowerms`).
 
+## Rerun with the bare `noun value` gate
+
+Same script, seeds 7, 11, 23, working tree on `e559df5`. The gate also refuses `<noun> <value>` with no connector when the value ends the clause and is a Capitalised or lowercase non-word (6+ letters) or mixes digits and letters.
+
+| metric | value |
+|---|---|
+| refused by gate | 885/900 |
+| scrub leak rate | 10/900 (1.1%), all 10 refused |
+| persisted runs | 0/180 |
+| harmless sentences refused | 0/600 |
+
+- Kept: `the key Bob gave us lives in vault`, `the token format changed in v2`, `update the webhook payload.` (value followed by a word, or a known word).
+
 ## Leak rate by noun x connector x shape (rows with leaks)
 
 | noun | connector | shape | leaked/runs |

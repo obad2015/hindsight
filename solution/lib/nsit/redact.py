@@ -146,6 +146,15 @@ GATE = tuple(
         + r"(?=\s+(?:as|for)\s+(?:(?:the|a|an|my|our|your)\s+)?(?:\w+\s+)?" + SECRET_NOUN + ")",
     )
 )
+BARE_GATE = re.compile(
+    r"(?i)(" + SECRET_NOUN + r"\s+)([^\s\"'`,;:.!?()]{6,})(?=\s*(?:[.,;:!?()]|$)|\s+(?:so|and|but|then|please|thanks)\b)"
+)
+KNOWN_WORDS = {
+    "header", "handler", "payload", "button", "screen", "expiry", "prefix", "format", "policy", "values", "storage", "string",
+    "provider", "endpoint", "refresh", "server", "service", "config", "parser", "schema", "prompt", "cache", "tokens", "secrets",
+    "github", "gitlab", "docker", "postgres", "google", "amazon", "safari", "chrome", "firefox", "stripe", "heroku", "vercel",
+    "jenkins", "python", "windows", "oauth2", "sha256", "base64", "andrew", "robert", "michael", "daniel", "thomas", "sophie",
+}
 PATTERNS: Tuple[Tuple["re.Pattern[str]", Union[str, Callable[["re.Match[str]"], str]]], ...] = tuple(
     (re.compile(pattern), replacement)
     for pattern, replacement in (
@@ -264,8 +273,18 @@ def scrub_obj(obj, project_root: Optional[str] = None):
     return obj
 
 
+def _bare_value(match: "re.Match[str]") -> bool:
+    value = match.group(2)
+    if _verb(match) or value.lower() in STOPWORDS | COMMON_WORDS | KNOWN_WORDS:
+        return False
+    if re.search(r"\d", value) and re.search(r"[A-Za-z]", value):
+        return True
+    return bool(re.fullmatch(r"[A-Z]?[a-z]+", value)) and not value.endswith(WORD_ENDINGS + ("ed", "ing", "ly", "er"))
+
+
 def looks_like_credential(text: str) -> bool:
-    return any(_noun_value(match) != match.group(0) for pattern in GATE for match in pattern.finditer(text))
+    gated = any(_noun_value(match) != match.group(0) for pattern in GATE for match in pattern.finditer(text))
+    return gated or any(_bare_value(match) for match in BARE_GATE.finditer(text))
 
 
 def contains_secret(text: str, project_root: Optional[str] = None) -> bool:
