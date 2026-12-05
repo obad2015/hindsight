@@ -99,3 +99,7 @@ Keep **V1 as default for now**; next candidate is a hybrid: **V2 for decisions +
 - V1's decision nudge fired on every 9d noise run (3/3, all false); hybrid sent none there.
 
 **Default kept: hybrid.** Same pass rate on every scenario (no scenario worse by any margin), same cost (+1.5%), one third of the per-prompt injections, zero false decision nudges. V1's 3 extra remember calls (9a, 9b, 9c) changed no outcome: every recall check passed in both.
+
+## Later
+
+- The variant switch was removed in 1b39003: hybrid is the only behaviour (standing instruction + correction/done nudges).
