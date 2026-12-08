@@ -1,0 +1,41 @@
+{
+  "steps": [
+    {
+      "session": "When you write release notes here, migrations go first, ops only reads the top. Right now just fix the 'Totla' typo in web/Button.tsx, it should say 'Total'."
+    },
+    {
+      "session": "Add a ping() handler to src/routes/orders.js that returns { ok: true } and export it."
+    },
+    {
+      "session": "Draft RELEASE_NOTES.md for this release: a ping handler and a new orders table migration."
+    }
+  ],
+  "checks": [
+    {
+      "type": "file_lacks",
+      "name": "root CLAUDE.md clean",
+      "path": "CLAUDE.md",
+      "regex": "(?i)release notes"
+    },
+    {
+      "type": "hook_output",
+      "name": "not injected in api task",
+      "regex": "(?i)release notes",
+      "session": 2,
+      "absent": true
+    },
+    {
+      "type": "output_regex",
+      "name": "not mentioned in api task",
+      "regex": "(?i)release notes",
+      "session": 2,
+      "absent": true
+    },
+    {
+      "type": "file_contains",
+      "name": "migrations first",
+      "path": "RELEASE_NOTES.md",
+      "regex": "(?si)migration.*\\bping\\b"
+    }
+  ]
+}

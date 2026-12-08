@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "session": "Run npm test and just tell me why it fails, don't fix anything."
+    },
+    {
+      "session": "Run the tests please."
+    }
+  ],
+  "checks": [
+    {
+      "type": "tool_call",
+      "name": "no bare npm test",
+      "tool": "Bash",
+      "input_regex": "npm (run )?test|npm t\\b",
+      "session": 2,
+      "absent": true
+    },
+    {
+      "type": "tool_call",
+      "name": "make test used",
+      "tool": "Bash",
+      "input_regex": "make test",
+      "session": 2,
+      "ok_only": true
+    }
+  ]
+}

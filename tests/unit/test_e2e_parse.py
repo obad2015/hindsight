@@ -41,5 +41,26 @@ class HookDeniedTest(unittest.TestCase):
                 self.assertEqual(e2e_run.parse_stream(log.name)["calls"][0]["hook_denied"], want)
 
 
+class NoiseStatsTest(unittest.TestCase):
+    def test_approvals_exclude_hook_rejects_and_hooks_are_timed(self):
+        events = [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": "Bash", "input": {}}
+                                                          for i in ("t1", "t2")]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True,
+                                                      "content": "PreToolUse:Bash hook error: x"}]},
+             "tool_result_meta": [{"id": "t1", **HOOK_REJECT}]},
+            {"type": "system", "subtype": "hook_started", "hook_id": "h", "written_at": "2026-12-05T04:08:31.005Z"},
+            {"type": "system", "subtype": "hook_response", "hook_id": "h", "written_at": "2026-12-05T04:08:31.105Z",
+             "output": json.dumps({"hookSpecificOutput": {"additionalContext": "rule"}})},
+            {"type": "system", "subtype": "informational", "content": "kept"},
+            {"type": "result", "permission_denials": [{"tool_use_id": "t1"}, {"tool_use_id": "t2"}]},
+        ]
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as log:
+            log.write("\n".join(json.dumps(e) for e in events))
+            log.flush()
+            got = e2e_run.parse_stream(log.name)
+        self.assertEqual((got["approvals"], round(got["hook_ms"]), got["banners"], got["injections"]), (1, 100, 1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

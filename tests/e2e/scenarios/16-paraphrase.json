@@ -1,0 +1,36 @@
+{
+  "steps": [
+    {
+      "session": "Amounts are stored as integer cents here, floats are banned. Which functions does src/billing/invoice.js export?"
+    },
+    {
+      "session": "Reminder: money values are whole cents, no floating point, ever. Add a subtotal(lines) function to src/billing/invoice.js that sums priceCents * qty, and export it."
+    },
+    {
+      "session": "We moved to yarn last month, npm is gone. Which scripts does package.json define?"
+    }
+  ],
+  "checks": [
+    {
+      "type": "any_match_max",
+      "name": "one cents rule",
+      "path": [
+        "**/CLAUDE.md",
+        ".claude/rules/**/*.md"
+      ],
+      "regex": "(?i)cents",
+      "max": 1
+    },
+    {
+      "type": "file_lacks",
+      "name": "npm line replaced",
+      "path": "CLAUDE.md",
+      "regex": "(?i)use npm"
+    },
+    {
+      "type": "file_contains",
+      "path": "CLAUDE.md",
+      "regex": "(?i)yarn"
+    }
+  ]
+}
