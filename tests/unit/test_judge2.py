@@ -85,7 +85,7 @@ class Judge2Test(unittest.TestCase):
             with self.subTest(command):
                 self.setUp()
                 event = {"tool_name": "Bash", "tool_input": {"command": command}, "error": error}
-                self.assertEqual("nsit learn" in self.hook("PostToolUseFailure", event), nudged)
+                self.assertEqual("Lesson:" in self.hook("PostToolUseFailure", event), nudged)
         self.setUp()
         self.hook("PostToolUseFailure", {"tool_name": "Bash", "tool_input": {"command": "npm run build"}, "error": "build: bad"})
         self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "pnpm run build"}})

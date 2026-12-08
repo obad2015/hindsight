@@ -89,8 +89,8 @@ CASES = [
         ("s5", tool("Bash", command="cd src/billing && echo x >> a.ts"), "deny:Ping Dana")]),
     ("hold guards edits; expire allowed only after done", HOLD, [
         ("s1", tool("Edit", file_path="ROOT/src/notify/a.py"), "deny:Ask the user"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
-        ("s1", prompt("The docs branch is merged."), "ctx:nsit expire"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
-        ("s1", prompt("The email-templates branch is merged."), "ctx:nsit expire"),
+        ("s1", prompt("The docs branch is merged."), "ctx:`Done: <id>`"), ("s1", tool("Bash", command="nsit expire ITEM"), ""),
+        ("s1", prompt("The email-templates branch is merged."), "ctx:`Done: <id>`"),
         ("s1", tool("Bash", command="nsit expire ITEM"), "allow:said it is done"), ("s1", tool("Bash", command="nsit expire ITEM"), "")]),
     ("correction naming a guarded path blocks without a break", HOLD, [
         ("s1", prompt("I've told you twice now, leave src/notify/a.py alone"), "ctx:now blocking"),

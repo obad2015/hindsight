@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from nsit import capture, doctor, enforce, expiry, failures, redact, scope, stale, store
+from nsit import capture, doctor, enforce, expiry, failures, marker, redact, scope, stale, store
 
-MODULES = (expiry, capture, scope, enforce, stale, failures, doctor)
+MODULES = (expiry, capture, marker, scope, enforce, stale, failures, doctor)
 DECISION_RANK = {"allow": 1, "ask": 2, "deny": 3}
 TOP_LEVEL = ("systemMessage", "decision", "reason")
 WITHHELD = "[never-say-it-twice: text withheld, it held a secret]"

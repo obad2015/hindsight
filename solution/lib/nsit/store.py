@@ -29,11 +29,14 @@ def project_root(cwd: str) -> Path:
     start = Path(env or cwd).resolve()
     home = Path.home().resolve()
     chain = list(itertools.takewhile(lambda folder: folder != home and folder not in home.parents, [start, *start.parents]))
+    top = next((index for index in reversed(range(len(chain))) if (chain[index] / ".git").exists()), None)
+    chain = chain if top is None else chain[: top + 1]
     found = next((folder for folder in chain if (folder / ".claude" / "nsit").is_dir()), None)
-    if found or env:
-        return found or start
-    top = next((index for index, folder in enumerate(chain) if (folder / ".git").exists()), len(chain))
-    marked = [folder for folder in chain[: top + 1] if (folder / "CLAUDE.md").exists() or (folder / ".git").exists()]
+    if env:
+        return found if found and top is not None else start
+    if found:
+        return found
+    marked = [folder for folder in chain if (folder / "CLAUDE.md").exists() or (folder / ".git").exists()]
     return marked[-1] if marked else start
 
 

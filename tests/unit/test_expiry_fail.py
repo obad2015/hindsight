@@ -2,7 +2,6 @@ import contextlib
 import io
 import json
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -146,25 +145,23 @@ class ExpiryFailTest(unittest.TestCase):
     def test_failure_nudge_pair_stop_once_and_learn(self):
         bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
         out = self.hook("PostToolUseFailure", {**bash, "error": "Exit code 1\nError: TEST_DB_URL is not set."})
-        self.assertIn("nsit learn --bad 'npm test'", out)
+        self.assertIn("not npm test | why:", out)
         self.assertIn("never-say-it-twice noted: `npm test` failed (Error: TEST_DB_URL is not set.)", out)
         piped = {"tool_name": "Bash", "tool_input": {"command": "cat package.json; npm test 2>&1 | tail -5"},
                  "tool_response": {"stdout": "{}\nError: TEST_DB_URL is not set.", "stderr": ""}}
-        self.assertIn("nsit learn --bad 'npm test'", self.hook("PostToolUse", piped, "p2"))
+        self.assertIn("not npm test | why:", self.hook("PostToolUse", piped, "p2"))
         grep_last = {"tool_name": "Bash", "tool_input": {"command": "git mv a b && grep -rn x ."}, "error": "Exit code 1"}
         self.assertEqual(self.hook("PostToolUseFailure", grep_last, "p3"), "{}")
         self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "cat Makefile"}})
         self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "make test"}})
-        stop = json.loads(self.hook("Stop", {"stop_hook_active": False}))
-        self.assertEqual(stop["decision"], "block")
-        self.assertIn("`make test` worked", stop["reason"])
+        self.assertIn("learned: use `make test`, not `npm test` -> CLAUDE.md", self.hook("Stop", {"stop_hook_active": False}))
         self.assertEqual(self.hook("Stop", {"stop_hook_active": False}), "{}")
 
         (self.root / "CLAUDE.md").write_text("# Shop\n- Use npm for scripts.\n")
         args = type("Args", (), {"bad": "npm test", "good": "make test", "why": "tests need TEST_DB_URL", "replace": "Use npm for scripts."})
         with contextlib.redirect_stdout(io.StringIO()):
             failures.learn(self.root, args)
-        self.assertRegex((self.root / "CLAUDE.md").read_text(), r"^# Shop\n- Use `make test`, not `npm test`: tests need TEST_DB_URL \(.*\)\n$")
+        self.assertRegex((self.root / "CLAUDE.md").read_text(), r"^# Shop\n- Use `make test`, not `npm test`: .* \(.*\)\n$")
         match = store.active(self.root)[0]["enforce"][0]["match"]
         self.assertEqual([bool(re.search(match, c)) for c in ("npm test", "npm run test -- -x", "npm testing")], [True, True, False])
         guard = store.active(self.root)[0]["enforce"][0]
@@ -189,10 +186,10 @@ class ExpiryFailTest(unittest.TestCase):
             with self.subTest(command):
                 event = {"tool_name": "Bash", "tool_input": {"command": command}, "tool_response": {"stdout": output, "stderr": ""}}
                 out = self.hook("PostToolUse", event, session)
-                self.assertIn(f"--bad '{bad}'" if bad else "", out)
-                self.assertEqual("--bad" in out, bool(bad))
+                self.assertIn(f"not {bad} |" if bad else "", out)
+                self.assertEqual("Lesson:" in out, bool(bad))
                 self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "pnpm run lint"}}, session)
-                self.assertEqual("`pnpm run lint` worked" in self.hook("Stop", {"stop_hook_active": False}, session), paired)
+                self.assertEqual("use `pnpm run lint`" in self.hook("Stop", {"stop_hook_active": False}, session), paired)
 
     def test_learn_replace_hint_names_only_the_failing_command(self):
         (self.root / "CLAUDE.md").write_text("- Use npm for scripts.\n- Run tests with `npm test`.\n- Deploy: `node scripts/deploy.js`.\n")
@@ -200,7 +197,7 @@ class ExpiryFailTest(unittest.TestCase):
                           ("node scripts/deploy.js --prod", "Deploy: `node scripts/deploy.js`.")]:
             with self.subTest(bad):
                 hint = failures._learn_command(self.root, bad, "x")
-                self.assertIn(f"--replace {shlex.quote(line)}" if line else "[--replace '<exact", hint)
+                self.assertIn(f"| replaces: {line}`" if line else "[| replaces: <exact", hint)
 
     def test_stale_scan_keeps_no_secret(self):
         (self.root / "CLAUDE.md").write_text(f"- Deploy: `npm run deploy -- --token {TOKEN}`.\n")

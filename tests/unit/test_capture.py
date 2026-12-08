@@ -17,7 +17,7 @@ from nsit import capture  # noqa: E402
 ENV, NPMRC, SECRETS_YML = "." + "env", "." + "npmrc", "config/" + "secrets.yml"
 TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
 BIN = str(LIB.parent / "bin")
-MARKERS = {"correction": "corrects a repeated", "done": "nsit expire"}
+MARKERS = {"correction": "corrects a repeated", "done": "`Done: <id>`"}
 PROMPTS = {
     "from now on put migrations in db/migrations": None,
     "leave the checkout page alone until the redesign is merged": None,

@@ -57,7 +57,7 @@ class HookMainTest(unittest.TestCase):
             hookmain.run("SessionStart", {"session_id": "s1"}, Path(tmp.name))
         out = json.loads(buffer.getvalue())
         self.assertIn("cannot write", out["systemMessage"])
-        self.assertIn("nsit remember", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("Memory: <rule>", out["hookSpecificOutput"]["additionalContext"])
 
 
 if __name__ == "__main__":

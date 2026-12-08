@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import shlex
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -119,14 +118,14 @@ def _runner(part: str) -> bool:
 
 
 def _learn_command(root: Path, bad: str, good: str) -> str:
-    command = f"nsit learn --bad {shlex.quote(bad)} --good {shlex.quote(good)} --why '<error cause>'"
+    command = f"Lesson: use {good}, not {bad} | why: <error cause>"
     core = " ".join(word for word in bad.split() if "=" not in word and not word.startswith("-"))
     names = [re.escape(name) for name in (core, *(word for word in core.split() if "/" in word)) if name]
     found = next((line.strip().lstrip("-* ").strip() for line in render.read_lines(root / "CLAUDE.md")
                   if any(re.search(rf"(?<![\w/]){name}(?![\w/])", line) for name in names) and "not `" not in line), None)
     if found is None:
-        return f"`{command} [--replace '<exact CLAUDE.md line it contradicts>']`"
-    return f"`{command} --replace {shlex.quote(found)}` (drop --replace if that line did not lead to the failing command)"
+        return f"`{command} [| replaces: <exact CLAUDE.md line it contradicts>]`"
+    return f"`{command} | replaces: {found}` (drop replaces if that line did not lead to the failing command)"
 
 
 def _record(ctx, event: dict, command: str, error: str, script: bool = False, named: bool = False) -> Optional[dict]:
@@ -143,7 +142,7 @@ def _record(ctx, event: dict, command: str, error: str, script: bool = False, na
                  "dir": scope.rel_path(ctx.root, event.get("cwd"), folder), "env": env})
     del seen[:-10]
     return {"additionalContext": (
-        "never-say-it-twice: this command failed. Once you find the working way, record it: "
+        "never-say-it-twice: this command failed. Once the working way is known, the reply carries "
         f"{_learn_command(ctx.root, command, '<working command>')}."
     ), "systemMessage": f"never-say-it-twice noted: `{command}` failed ({first[:80]})"}
 
@@ -187,18 +186,6 @@ def _on_success(event: dict, ctx) -> Optional[dict]:
             ctx.state["pair"] = {"bad": failed["cmd"], "good": good, "error": failed["error"]}
             return None
     return None
-
-
-def _on_stop(event: dict, ctx) -> Optional[dict]:
-    pair = ctx.state.get("pair")
-    if not pair or ctx.state.get("learned") or ctx.state.get("stop_asked") or event.get("stop_hook_active"):
-        return None
-    ctx.state["stop_asked"] = True
-    return {"decision": "block", "reason": (
-        f"never-say-it-twice: `{pair['bad']}` failed ({pair['error'] or 'see above'}) and `{pair['good']}` worked. "
-        "Record the lesson once so the next session does not repeat it: "
-        f"{_learn_command(ctx.root, pair['bad'], pair['good'])}, then finish."
-    )}
 
 
 def learn(root: Path, args) -> int:
@@ -252,4 +239,4 @@ def learn(root: Path, args) -> int:
     return 0
 
 
-HANDLERS = {"PostToolUseFailure": _on_failure, "PostToolUse": _on_success, "Stop": _on_stop}
+HANDLERS = {"PostToolUseFailure": _on_failure, "PostToolUse": _on_success}

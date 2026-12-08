@@ -12,20 +12,6 @@ from typing import List, Optional
 
 from nsit import grammar, redact, render, scope, store
 
-REMEMBER = (
-    'nsit remember --text "<rule>" --why "<their reason>" [--who "<name>"] [--scope-paths "<glob>"] '
-    "[--until-type date|branch_merged|path_exists|path_absent|tag_exists|manual --until-arg \"<value>\"] "
-    '[--replace "<exact conflicting line>"]'
-)
-ALONE = "Run each nsit command on its own (only `| head`, `| tail` or `| wc` may follow), never chained with ; && or $(...), and single-quote text with backticks."
-STANDING = f"""never-say-it-twice keeps this project's decisions as memory through the `nsit` CLI (on PATH; remember, list, why, learn, enforce are pre-approved).
-- When the user states a decision, convention, preference, a "from now on" rule or the reason behind a habit, it is recorded once with: {REMEMBER}. A lasting convention, ownership, temporary hold or reason said in passing mid-task is recorded too, before the turn ends.
-- --who only when the user attributes the rule to a named person; else omit it (the author is the git user, who is typing).
-- A rule for one folder or file type takes --scope-paths and lands in .claude/rules/, not root CLAUDE.md. A temporary rule takes --until-type.
-- When a CLAUDE.md line already says something this contradicts or updates, that exact line goes to --replace, so no contradiction is appended.
-- Secret values never go into memory: only the variable name or where it lives.
-- `nsit list` shows kept items; `nsit why <path>` answers "why can't I" or which rules apply to a path; `nsit expire <id>` ends one whose condition is met.
-- {ALONE}"""
 MAX_BRIEF_ITEMS = 8
 SECRET_REASON = "this would store a secret in project memory; record only the variable name/location"
 GUARDED_NAMES = ("claude.md", "claude.local.md", "agents.md")
@@ -70,20 +56,12 @@ def nsit_argv(command: str) -> Optional[List[str]]:
 
 
 def _store_items(ctx) -> List[dict]:
-    return [i for i in ctx.memory["items"] if i["status"] == "active" and i.get("target") == "store_only"]
+    return [i for i in ctx.memory["items"]
+            if i["status"] == "active" and i.get("target") == "store_only" and not i["scope"].get("task")]
 
 
 def _item_line(item: dict) -> str:
     return f"- [{item['id']}] {render.describe(item)}"
-
-
-def _session_start(event: dict, ctx) -> dict:
-    items = _store_items(ctx)
-    if not items:
-        return {"additionalContext": f"{STANDING}\nNo temporary or task-scoped rules are active."}
-    lines = [_item_line(item) for item in items[:MAX_BRIEF_ITEMS]]
-    more = [f"- ...{len(items) - MAX_BRIEF_ITEMS} more in `nsit list`"] if len(items) > MAX_BRIEF_ITEMS else []
-    return {"additionalContext": "\n".join([STANDING, "Active temporary or task-scoped rules:", *lines, *more])}
 
 
 def sentences_of(prompt: str) -> List[str]:
@@ -116,17 +94,15 @@ def _user_prompt_submit(event: dict, ctx) -> Optional[dict]:
     nudges = []
     if correction:
         nudges.append(
-            "never-say-it-twice: if the user's prompt corrects a repeated mistake, the broken rule is a CLAUDE.md "
-            "line or an `nsit list` item (if none exists, nsit remember it first); it gets enforced with: "
-            "nsit enforce --rule '<line>' --tool Edit --glob '<path glob>' --level block for files, "
-            f"or --tool Bash --regex '<regex>' --level block for commands. {ALONE}"
+            "never-say-it-twice: if the user's prompt corrects a repeated mistake, the reply carries "
+            "`Guard: <path glob or ^command regex> | rule: <the broken rule line>` (no rule kept yet: a `Memory:` line first)."
         )
     if done:
         conditional = [_item_line(item) for item in _store_items(ctx)[:MAX_BRIEF_ITEMS]]
         listing = "\n".join(conditional) if conditional else "(no temporary rules are kept)"
         nudges.append(
-            "never-say-it-twice: the user said something is done. If that meets the condition of a kept rule, it ends "
-            f"with `nsit expire <id>`. {ALONE} Active temporary rules:\n{listing}"
+            "never-say-it-twice: the user said something is done. If that meets the condition of a kept rule, "
+            f"the reply carries `Done: <id>`. Active temporary rules:\n{listing}"
         )
     return {"additionalContext": "\n\n".join(nudges)} if nudges else None
 
@@ -188,7 +164,6 @@ def _post_tool_use(event: dict, ctx) -> Optional[dict]:
 
 
 HANDLERS = {
-    "SessionStart": _session_start,
     "UserPromptSubmit": _user_prompt_submit,
     "PreToolUse": _pre_tool_use,
     "PostToolUse": _post_tool_use,

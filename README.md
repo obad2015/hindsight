@@ -6,7 +6,7 @@ A Claude Code plugin that gives Claude a project memory.
 - Rules can be scoped to a folder or a task. They expire when their condition is met (a date, a merged branch, a git tag, a file appearing or going away) and are flagged when the code they point at moves.
 - A failed command becomes a lesson and a guard. A contradicting line is replaced, not appended.
 - A rule that keeps getting broken stops being a reminder and becomes a block.
-- No network and no model calls of its own. The Claude session you already run does the judging, through a small `nsit` CLI.
+- No network and no model calls of its own. The Claude session you already run does the judging and says it in one marker line of its reply.
 
 ## Install
 
@@ -21,15 +21,15 @@ A Claude Code plugin that gives Claude a project memory.
 
 ## How it works
 
-One dispatcher (`scripts/hook` -> `lib/nsit/hookmain.py`) runs on SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Stop and SessionEnd. Hooks catch the moment cheaply with regex, globs and file checks. Claude makes the judgment call and records it with `nsit`.
+One dispatcher (`scripts/hook` -> `lib/nsit/hookmain.py`) runs on SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Stop and SessionEnd. Hooks catch the moment cheaply with regex, globs and file checks. Claude makes the judgment call and writes a marker line in its reply (`Memory:`, `Lesson:`, `Guard:`, `Done:`); Stop reads the turn's markers and stores them through the same core, so capture needs no tool call and no approval. `nsit` stays for `list`, `why`, `doctor`, `check` and manual use. Why markers: [alternatives-results](docs/experiments/alternatives-results.md).
 
 | Job | What happens | What you see |
 |---|---|---|
-| 1 Remember what was agreed, and why | A SessionStart standing instruction has Claude record decisions said in passing with `nsit remember --why`. Author is the git user (the person typing); `--who` only when the user names someone else ("Lena from finance wants..."), kept only when each of its words (minus from/the/team...) is a capitalized name in the user's last 5 prompts. Temporary and task rules are briefed at start (max 8). | `never-say-it-twice kept: <text> -> CLAUDE.md` |
+| 1 Remember what was agreed, and why | A SessionStart standing instruction has Claude mark decisions said in passing with `Memory: <rule> | why: <reason>`. Author is the git user (the person typing); `--who` only when the user names someone else ("Lena from finance wants..."), kept only when each of its words (minus from/the/team...) is a capitalized name in the user's last 5 prompts. Temporary rules are briefed at start (max 8); task rules only when their keyword comes up. | `never-say-it-twice kept: <text> -> CLAUDE.md` |
 | 2a Rule ends when its condition is met | `--until-type date / branch_merged / path_exists / path_absent / tag_exists / manual`, checked at SessionStart and before tool calls (git cached 60s). The item expires and its line is removed. A "merged / shipped / is over / signed off / went live" prompt nudges Claude to expire matching rules; for a `manual` rule, when the same sentence names a word of its condition and has no negation, tool calls in that turn never count against it. | `never-say-it-twice expired: <text> (branch payments-v2 merged into main)` |
 | 2b Stale instruction | At SessionStart and after `mv`/`git mv`/`rm`, scans `CLAUDE.md` files (depth 3) and `.claude/rules/*.md` for missing paths (bare, backticked, or an argument of a backticked command like `python3 scripts/seed.py`, not an output path after `-o`, `-d` or `--out*`), npm/pnpm/yarn scripts, Make targets and `python -m` modules. Suggests the new path from git renames, `mv` args or a folder snapshot; a removed script or Make target is flagged with no replacement hint. `nsit doctor` lists them too. | ``never-say-it-twice: CLAUDE.md:4 points at `scripts/seed.py` (moved to `tools/seed.py`?)`` |
 | 3 Apply a rule only where it belongs | A path rule gets its own `.claude/rules/nsit-<slug>-<id>.md` with `paths:`, loaded by Claude Code only when a matching file is read. PreToolUse adds context when a tool touches the scope; a task rule (`--scope-task`, used only when Claude chooses it; most habits land as global lines) is injected only when the prompt names its keyword. | The rule shows up in `web/` and nowhere else |
-| 4 Learn from what went wrong | A failed Bash with a recognisable cause (missing env, unknown script, command not found...) or a failing project script gets a nudge to `nsit learn`; if a same-goal command then passes and nothing was learned, Stop asks once. The lesson is a CLAUDE.md line plus a Bash guard on the bad command, scoped to the folder it failed in (`cd X &&`, `--prefix`, `-C`) and skipped when the command sets the env var the error named (`API_URL=... npm test`). The guard matches the bad command's program and subcommand or module (`python3 -m pytest`, any args; launchers like `npx`, `docker compose`, `bundle exec` keep three words, and a flag in that prefix means exact match) and never the recorded working command; if the short form would, it falls back to the exact command. `nsit doctor` flags lessons whose working command's Make target, npm script or script file is gone. | ``never-say-it-twice learned: use `make test`, not `npm test` -> CLAUDE.md`` |
+| 4 Learn from what went wrong | A failed Bash with a recognisable cause (missing env, unknown script, command not found...) or a failing project script gets a nudge for a `Lesson:` marker; if a same-goal command then passes and no lesson was kept, Stop writes it itself. The lesson is a CLAUDE.md line plus a Bash guard on the bad command, scoped to the folder it failed in (`cd X &&`, `--prefix`, `-C`) and skipped when the command sets the env var the error named (`API_URL=... npm test`). The guard matches the bad command's program and subcommand or module (`python3 -m pytest`, any args; launchers like `npx`, `docker compose`, `bundle exec` keep three words, and a flag in that prefix means exact match) and never the recorded working command; if the short form would, it falls back to the exact command. `nsit doctor` flags lessons whose working command's Make target, npm script or script file is gone. | ``never-say-it-twice learned: use `make test`, not `npm test` -> CLAUDE.md`` |
 | 5 Keep the instructions clean | `nsit remember --replace "<line>"` rewrites the exact line in place and marks the old item superseded, warning when a whole clause (`;` or sentence) of the old line is gone; dropped words inside a kept clause are not caught. Near-duplicates (token Jaccard >= 0.8 or containment, same negation/scope/until) bump a counter instead of adding a line. | One line changed; line count unchanged |
 | 6 Stop a rule being broken again | Guards sit on items and on hand-written lines (`nsit enforce --rule`); "never edit `src/gen/`" gets one automatically. Edits and Bash writes (redirects, `tee`, `cp`, `mv`, `sed -i`, `perl -pi`, `dd of=`, `find -delete` on the files its `-name`/`-path` filters match on disk, the whole tree for `-not`/`-o`/`(`...) count. Bash coverage is best-effort: under a block or hold, non-read-only commands other than `git commit` with inline interpreter code (`python3 -`, `-c`, `-e`), heredocs fed to an interpreter, `tee` or `cat >`, `$var`, `git apply` and `patch` (patch files inside the project) are denied when their text names the guarded folder; these hits are never counted as violations. First hit in a session is denied (unless one sentence of the user's prompt, not a question and with no negation, names the path and says to do it anyway: "by hand", "directly", "skip the generator"; never for a block): "Ask the user before doing this; re-run only if their request clearly overrides the rule." A repeat counts a violation; at 2, or after a correction ("I told you", "again"), every attempt is denied. Reverts to HEAD (`git checkout -- f`, `git restore f`) and the backticked command the rule says to run ("regenerate with `` `make gen` ``"), alone or redirected into the guarded path, never count. A backticked command in a sentence with never/don't/no, or one the rule's own Bash guard matches, gets no pass. | `never-say-it-twice blocked Edit by rule 597ce2d3 (...). To lift it, ask Claude to relax rule 597ce2d3.` |
 
@@ -37,7 +37,7 @@ Nudges: one standing instruction at SessionStart, plus per-prompt nudges only fo
 
 ## What it writes where
 
-All writes stay under the project root: the nearest folder with `.claude/nsit`, else `$CLAUDE_PROJECT_DIR`, else the git top with `CLAUDE.md` or `.git` (never above `$HOME`).
+All writes stay under the project root: the nearest folder with `.claude/nsit` (never above the outermost git repo, and with `$CLAUDE_PROJECT_DIR` set only inside one), else `$CLAUDE_PROJECT_DIR`, else the git top with `CLAUDE.md` or `.git` (never above `$HOME`).
 
 | Path | Content | Git |
 |---|---|---|
@@ -52,7 +52,7 @@ All writes stay under the project root: the nearest folder with `.claude/nsit`, 
 
 One scrubber, `redact.scrub`, sits at every exit: CLI input, `store.add`/`store.save`, every rendered line, session state, side files and every string of every hook output. What is still secret after scrubbing is refused or withheld.
 
-- Refusal gate: `nsit remember`/`learn` text and why, and their PreToolUse call, are checked raw, before scrubbing. A credential-shaped sentence (`the DSN is X`, `use X for the token`) is refused with "record only where it lives (e.g. 'in 1Password' or 'env DB_URL')", so nothing like `the DSN is [REDACTED]` is stored.
+- Refusal gate: reply markers, `nsit remember`/`learn` text and why, and their PreToolUse call, are checked raw, before scrubbing. A credential-shaped sentence (`the DSN is X`, `use X for the token`) is refused with "record only where it lives (e.g. 'in 1Password' or 'env DB_URL')", so nothing like `the DSN is [REDACTED]` is stored.
 - Fuzz ([secret-fuzz](docs/experiments/secret-fuzz.md), 3 seeds): 900 credential sentences, 885 refused by the gate, scrub leaks 10/900 (all bare `noun value`, e.g. `prod key Harborxj`, all refused), 0/180 end-to-end runs persisted a value; 0/600 harmless sentences refused.
 
 - PreToolUse denies Edit/Write/Bash writes to `CLAUDE.md`, `AGENTS.md`, `.claude/rules/**` or `.claude/nsit/**` that hold a secret.
@@ -97,7 +97,7 @@ None. The only subprocess is local `git`.
 
 ## Results
 
-- Unit: `python3 -m unittest discover -s tests/unit` (72 tests, Python 3.9 and 3.15).
+- Unit: `python3 -m unittest discover -s tests/unit` (77 tests, Python 3.9 and 3.15).
 - E2E: `tests/e2e/run --judge C --jobs 6` runs 20 scenarios as real `claude -p` sessions (Sonnet) in sandboxes outside `$HOME`, then checks files, tool calls, denials and that no secret leaked.
 - Latest regression ([regression-fd9b09f](docs/experiments/regression-fd9b09f.md)): 40/40 with the plugin; with an empty plugin 0/16 job scenarios pass (only the 3 controls). 192 planted secrets, 0 hits in files or hook output; 926 hook calls, no errors; `nsit` approval prompts in 4/40 runs.
 - Fresh-judge simulations on unseen projects: [judge-sim-1](docs/reviews/judge-sim-1.md) to [judge-sim-5](docs/reviews/judge-sim-5.md); their failures are fixed and pinned in `test_judge2.py`, `test_judge3.py` and the scenario set.
@@ -117,8 +117,8 @@ Run each in `./try-plugin ~/some-project`; most pay off in the next session.
 
 ## Known limits
 
-- Capture depends on Claude following the standing instruction; a decision Claude misses is lost.
-- `manual` conditions end only through `nsit expire` (or when they name an existing tag or merged branch).
+- Capture depends on Claude writing the marker; a decision Claude misses is lost.
+- `manual` conditions end only through a `Done:` marker or `nsit expire` (or when they name an existing tag or merged branch).
 - Staleness checks paths and commands, not whether a line's meaning still holds.
 - Temporary and task rules live only in the gitignored store, so teammates do not see them.
 - Path rule files rely on Claude Code's `paths:` loading, which fires when a matching file is read.

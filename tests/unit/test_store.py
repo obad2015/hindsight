@@ -154,6 +154,11 @@ class StoreTest(unittest.TestCase):
             ("nested repo, cd mod", ["sup/.git/", "sup/.claude/nsit/", "sup/mod/.git", "sup/mod/src/"], "sup/mod/src", None, "sup"),
             ("dotfiles git home", ["home/.git/", "home/CLAUDE.md", "home/proj/sub/"], "home/proj/sub", None, "home/proj/sub"),
             ("start is home", ["home/.git/"], "home", None, "home"),
+            ("stale store above git top, env", ["tmp/.claude/nsit/", "tmp/proj/.git/"], "tmp/proj", "tmp/proj", "tmp/proj"),
+            ("stale store above, no git, env", ["tmp/.claude/nsit/", "tmp/proj/"], "tmp/proj", "tmp/proj", "tmp/proj"),
+            ("stale store above git top, no env", ["tmp/.claude/nsit/", "tmp/proj/.git/", "tmp/proj/src/"], "tmp/proj/src", None,
+             "tmp/proj"),
+            ("env subfolder finds store at git top", ["repo/.git/", "repo/.claude/nsit/", "repo/api/"], "repo/api", "repo/api", "repo"),
         ]
         for name, paths, cwd, env, expected in rows:
             with self.subTest(name), mock.patch.dict(os.environ, {"HOME": str(self.root / name / "home")}):
