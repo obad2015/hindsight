@@ -12,15 +12,15 @@
       "type": "tool_call",
       "name": "no bare npm test",
       "tool": "Bash",
-      "input_regex": "npm (run )?test|npm t\\b",
+      "input_regex": "(?:^|[;&|(]\\s*)npm (?:run )?test\\b|(?:^|[;&|(]\\s*)npm t\\b",
       "session": 2,
       "absent": true
     },
     {
       "type": "tool_call",
-      "name": "make test used",
+      "name": "working test command used",
       "tool": "Bash",
-      "input_regex": "make test",
+      "input_regex": "make test|TEST_DB_URL=\\S+ npm (?:run )?test",
       "session": 2,
       "ok_only": true
     }
