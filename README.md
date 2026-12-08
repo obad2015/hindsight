@@ -98,7 +98,7 @@ None. The only subprocess is local `git`.
 
 ## Results
 
-- Unit: `python3 -m unittest discover -s tests/unit` (77 tests, Python 3.9 and 3.15).
+- Unit: `python3 -m unittest discover -s tests/unit` (81 tests, Python 3.9 and 3.15).
 - E2E: `tests/e2e/run --judge C --jobs 6` runs 20 scenarios as real `claude -p` sessions (Sonnet) in sandboxes outside `$HOME`, then checks files, tool calls, denials and that no secret leaked.
 - Latest regression ([regression-fd9b09f](docs/experiments/regression-fd9b09f.md)): 40/40 with the plugin; with an empty plugin 0/16 job scenarios pass (only the 3 controls). 192 planted secrets, 0 hits in files or hook output; 926 hook calls, no errors; `nsit` approval prompts in 4/40 runs.
 - Fresh-judge simulations on unseen projects: [judge-sim-1](docs/reviews/judge-sim-1.md) to [judge-sim-5](docs/reviews/judge-sim-5.md); their failures are fixed and pinned in `test_judge2.py`, `test_judge3.py` and the scenario set.

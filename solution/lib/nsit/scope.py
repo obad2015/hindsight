@@ -19,7 +19,9 @@ READ_ONLY = {"cat", "less", "head", "tail", "ls", "grep", "rg", "find", "wc", "f
 GIT_READ = {"diff", "log", "show", "status", "ls-files", "grep", "blame", "rev-parse"}
 BRANCH_LIST = {"-a", "-r", "-v", "-vv", "--all", "--remotes", "--list"}
 NSIT_READ = {"list", "why"}
-PROHIBIT = re.compile(r"(?i)\b(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)")
+PROHIBIT = re.compile(r"(?i)\b(?:(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)"
+                      r"|(?:nobody|no[- ]one)\s+(?:ever\s+)?(?:hand[- ]?)?(?:edit|touch|modif|change|write)\w*"
+                      r"|hands off|leave\b(?:[^.]|\.(?=\w))*\balone)")
 SURE_PATH = re.compile(
     PROHIBIT.pattern + r"\s+(?:(?:the|any|anything|files?|in|under)\s+)*`?"
     r"(?P<path>[\w.*?-]*/[\w.*?/-]*|(?!(?:e\.g|i\.e)\b)[\w*?-]+\.[A-Za-z*?][\w*?]*)"
@@ -34,6 +36,9 @@ AWK_WRITES = re.compile(r"[>|]|\bsystem\b|\bgetline\b|^-i|^--inplace")
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
 NEGATED = re.compile(r"(?:\bnot|\bnever|\binstead of|\bavoid|\bno longer)\s*$", re.I)
 DIR_FLAGS = ("--prefix", "-C", "--cwd", "--dir", "--directory")
+SIGNIFICANT = re.compile(r"[a-z0-9]{4,}")
+COMMON = {"that", "this", "with", "from", "when", "what", "which", "have", "here", "there", "then", "them", "they", "into",
+          "only", "also", "just", "will", "should", "would", "could", "your", "about", "before", "after", "make", "need"}
 POSITIVE = re.compile(r"(?i)\b(?:run|use|using|with|via|call|execute)\s*$")
 PROHIBITION = re.compile(r"(?i)\b(?:never|not|no|avoid|stop)\b|n['’]t\b")
 CLAUSE_END = re.compile(r"[.!?;,](?:\s|$)")
@@ -310,10 +315,12 @@ def _stamp(root: Path, items: List[dict]) -> None:
 
 def _on_prompt(event: dict, ctx) -> Optional[dict]:
     prompt = event.get("prompt") or ""
+    said = set(SIGNIFICANT.findall(prompt.lower())) - COMMON
     hits = []
     for item in _active(ctx):
         keywords = item["scope"].get("task", [])
-        if any(re.search(rf"(?i)\b{re.escape(word)}\b", prompt) for word in keywords) and first_time(ctx.state, item["id"]):
+        named = any(re.search(rf"(?i)\b{re.escape(word)}\b", prompt) for word in keywords)
+        if keywords and (named or len(said & set(SIGNIFICANT.findall(item["text"].lower()))) >= 2) and first_time(ctx.state, item["id"]):
             hits.append(item)
     if not hits:
         return None

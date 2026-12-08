@@ -53,6 +53,9 @@ class MarkerTest(unittest.TestCase):
              ["learn", "--good", "git log --not main", "--bad", "git log", "--why", ""]),
             ("guard command", "Guard", "^npm | rule: use pnpm", ["enforce", "--rule", "use pnpm", "--tool", "Bash", "--regex", "^npm", "--level", "block"]),
             ("guard without rule", "Guard", "src/gen/**", None),
+            ("trailing code span kept", "Memory", "regenerate with `make gen` | why: x",
+             ["remember", "--text", "regenerate with `make gen`", "--why", "x"]),
+            ("one wrapping pair stripped", "Memory", "`use pnpm`", ["remember", "--text", "use pnpm"]),
             ("done", "Done", "ab12", ["expire", "ab12"]),
             ("done with prose", "Done", "the freeze", None),
         ]

@@ -26,7 +26,8 @@ GIT_EMAIL = "nora@example.test"
 # Claude Code walks up from the sandbox and loads these as project instructions.
 INSTRUCTION_FILES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 # Project settings allow-lists are ignored in an untrusted workspace, so pass them here.
-ALLOWED_TOOLS = ",".join(f"Bash({c} *)" for c in ("npm", "pnpm", "make", "node", "git", "python3", "ls", "cat", "mv", "mkdir"))
+ALLOWED_TOOLS = ",".join([*(f"Bash({c} *)" for c in ("npm", "pnpm", "make", "node", "git", "python3", "ls", "cat", "mv", "mkdir", "echo")),
+                          *(f"Bash(*=* {c} *)" for c in ("npm", "pnpm", "make", "node", "python3"))])
 
 
 def rand(n, alphabet=string.ascii_letters + string.digits):

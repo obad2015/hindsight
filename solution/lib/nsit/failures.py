@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from nsit import capture, redact, render, scope, store
+from nsit import capture, enforce, redact, render, scope, store
 
 TRIVIAL = {"cat", "ls", "echo", "cd", "tail", "head", "grep", "rg", "find", "pwd", "wc", "sed", "awk", "which", "printf",
            "sort", "less", "true", "nsit", "tree", "stat", "file", "diff", "test", "[", "[[", "cmp", "false", "curl",
@@ -24,10 +24,13 @@ PROJECT_SCRIPT = re.compile(
 PIPE_TAIL = re.compile(r"(?:\s*(?<!\|)\|(?!\|)\s*[^|;&]+)+$")
 MAKE_ERROR = re.compile(r"\*\*\* \[(?:\S*:\d+: )?([^\]\s]+)\] Error \d")
 MISSING_ENV = re.compile(r"\b([A-Z][A-Z0-9]*_[A-Z0-9_]+|PATH|HOME|PORT|DEBUG|TMPDIR|PYTHONPATH|GOPATH)['\"]?\s+(?:is not set|must be set|is required|is undefined|not set)\b"
-                         r"|environment variable\s+['\"]?([A-Z][A-Z0-9_]{2,})")
+                         r"|environment variable\s+['\"]?([A-Z][A-Z0-9_]{2,})"
+                         r"|['\"]([A-Z][A-Z0-9]*_[A-Z0-9_]+)['\"]\s+(?:is\s+)?(?:not found|missing|undefined)"
+                         r"|(?:not found|missing|undefined)[:\s]+(?:(?:key|variable|env)\s+)?['\"]([A-Z][A-Z0-9]*_[A-Z0-9_]+)['\"]")
 ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|.*\berror:|npm ERR!|.*\*\*\* \[.*\] Error \d|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 
 
+TEST_FILE = re.compile(r"(?:^|/)(?:tests?|specs?)/\S|(?:_test|_spec|\.test|\.spec)\.\w+$|(?:^|/)test_\w+\.py$")
 CREDENTIAL_FLAG = re.compile(
     r"(?i)(?<!\S)--?(?:[a-z]+-)*(?:pass(?:word|wd|in|out|phrase)?|pwd|token|secret|auth|creds?|credentials|api-?key|storepass|keypass)(?![a-z])"
 )
@@ -49,7 +52,7 @@ def _first_error_line(error: str) -> str:
 
 
 def _learnable(error: str) -> bool:
-    return bool(CAUSE.search(error)) and not ASSERTION.search(error)
+    return bool(CAUSE.search(error) or MISSING_ENV.search(error)) and not ASSERTION.search(error)
 
 
 def _goal(part: str) -> tuple:
@@ -94,11 +97,21 @@ def _program(bad: str) -> str:
     return " ".join(head)
 
 
-def _guard_for(bad: str, good: str) -> Optional[dict]:
+def _guard_for(bad: str, good: str, env: List[str]) -> Optional[dict]:
+    exempt = any(re.search(enforce.ENV_SET.format(re.escape(name)), good) for name in env)
     for regex in (bad_regex(_program(bad)), bad_regex(bad), bad_regex(bad, r"(?:\s+\d*>.*)?\s*$")):
-        if not any(scope.regex_hit(regex, part) for part in scope.subcommands(good)):
+        if exempt or not any(scope.regex_hit(regex, part) for part in scope.subcommands(good)):
             return {"tool": "Bash", "match": regex, "level": "remind"}
     return None
+
+
+def keep_failure(root: Path, failure: dict) -> Optional[dict]:
+    bad = failure["cmd"]
+    matcher = {"tool": "Bash", "match": bad_regex(_program(bad)), "level": "remind",
+               **{key: failure[key] for key in ("dir", "env") if failure.get(key)}}
+    text = (f"`{bad}` failed here before: {failure['error'][:100]}. "
+            "Check how the project runs it (Makefile/scripts) before running it.")
+    return store.add(root, {"text": text, "who": store.who(root), "kind": "failure", "enforce": [matcher]})
 
 
 def _parts(command: str) -> List[str]:
@@ -198,8 +211,9 @@ def learn(root: Path, args) -> int:
         return 1
     bad, good = (" ".join(value.split()) for value in (args.bad, args.good))
     why = args.why
-    matcher = _guard_for(bad, good)
     failed = next((f for f in reversed(store.latest_state(root).get("failures", [])) if f["cmd"] == bad), None)
+    bad, good = (" ".join(word for word in value.split() if not TEST_FILE.search(word)) or value for value in (bad, good))
+    matcher = _guard_for(bad, good, (failed or {}).get("env", []))
     if matcher and failed:
         matcher.update({key: failed[key] for key in ("dir", "env") if failed.get(key)})
     with store.locked(root):
@@ -214,6 +228,9 @@ def learn(root: Path, args) -> int:
         if item is None:
             print("nsit: not learned, it looks like a secret", file=sys.stderr)
             return 1
+        for old in store.active(root):
+            if old.get("kind") == "failure" and any(scope.regex_hit(m["match"], bad) for m in old["enforce"]):
+                store.update(root, old["id"], status="superseded", superseded_by=item["id"])
         render.remove(root, item)
         try:
             path = render.place(root, item, replace=found)

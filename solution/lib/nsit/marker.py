@@ -9,13 +9,13 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from nsit import capture, cli, enforce, grammar, redact, render, store
+from nsit import capture, cli, enforce, failures, grammar, redact, render, store
 
 PROTOCOL = """never-say-it-twice keeps this project's decisions. It reads marker lines in your replies (own line, at line start, outside code fences) and stores them at the end of the turn; no command or tool call is involved, and the user sees what was kept.
 - A decision, convention, preference, "from now on" rule, temporary hold, ownership or the reason behind a habit that the user states, also in passing mid-task, gets one line in the reply:
   Memory: <rule> | why: <their reason> | who: <name> | where: <path glob, or task:<word>> | until: <type> <arg> | replaces: <exact CLAUDE.md line>
   Only the rule is required; fields that do not apply are left out. `who` only when the user credits a named person (else the git user is the author).
-  `where` scopes it to a folder or file type, or `task:<word>` to a rule only for one kind of task (deploys, migrations...), shown only when that task comes up. `until` types: date YYYY-MM-DD, branch_merged <branch>, path_exists <path>, path_absent <path>, tag_exists <tag>, manual <condition>.
+  `where` scopes it to a folder or file type, or `task:<word>` only for a step of a named recurring task (changelogs, deploys), shown only when that task comes up; never for facts or settings (ports, URLs, hosts), which get no `where`. `until` types: date YYYY-MM-DD, branch_merged <branch>, path_exists <path>, path_absent <path>, tag_exists <tag>, manual <condition>.
   `replaces` names the existing CLAUDE.md line it updates or contradicts, so nothing contradictory is appended.
 - A command that failed, then a working one: `Lesson: use <working command>, not <failed command> | why: <cause>`.
 - A correction of a repeated mistake: `Guard: <path glob or ^command regex> | rule: <the rule line>` blocks repeats.
@@ -32,7 +32,9 @@ CONTINUED = "marker_continued"
 
 
 def _plain(value: str) -> str:
-    return value.strip().strip("`").strip()
+    value = value.strip()
+    wrapped = len(value) > 1 and value[0] == value[-1] == "`" and "`" not in value[1:-1]
+    return value[1:-1].strip() if wrapped else value
 
 
 def markers(text: str) -> List[Tuple[str, str]]:
@@ -182,6 +184,12 @@ def _stop(event: dict, ctx) -> Optional[dict]:
         code, out, err = run_cli(ctx.root, argv)
         ctx.state["learned"] = True
         messages.append(banner(argv, code, out, err))
+    kept = ctx.state.setdefault("failures_kept", [])
+    for failure in [] if ctx.state.get("learned") or pair else ctx.state.get("failures", []):
+        if failure.get("named") and failure["cmd"] not in kept and failures.keep_failure(ctx.root, failure):
+            kept.append(failure["cmd"])
+            messages.append(f"never-say-it-twice kept: `{failure['cmd']}` failed with no working command yet; "
+                            "the next run of it is checked first")
     result = {"systemMessage": "\n".join(messages)} if messages else {}
     if ended and denied and not ctx.state.get(CONTINUED) and not event.get("stop_hook_active"):
         ctx.state[CONTINUED] = True

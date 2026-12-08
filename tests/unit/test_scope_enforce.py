@@ -47,6 +47,8 @@ CASES = [
     ("task keyword once per session", BILLING, [
         ("s1", prompt("Fix the invoice total"), "ctx:Money is integer cents (ana, "),
         ("s1", prompt("invoice again"), ""), ("s1", prompt("unrelated"), ""), ("s2", prompt("INVOICE"), "ctx:float drift")]),
+    ("task item by 2+ shared text words", {"text": "The staging API port is 8443", "scope": {"paths": [], "commands": [], "task": ["deploy"]}}, [
+        ("s1", prompt("Fix the staging login page"), ""), ("s2", prompt("How do I log in to staging, which port?"), "ctx:8443")]),
     ("read in scope injects, outside does not", BILLING, [
         ("s1", read("ROOT/web/a.ts"), ""), ("s1", read("ROOT/src/billing/x.ts"), "ctx:integer cents"),
         ("s1", read("src/billing/y.ts"), "")]),
@@ -213,9 +215,12 @@ class ScopeEnforceTest(unittest.TestCase):
                             ("Money lives in `src/billing/`", None), ("Never edit files in src/gen/; run make gen", "src/gen/"),
                             ("Do not modify the DB schema without a migration in db/migrations/", None),
                             ("Don't edit the client, change `templates/api.tmpl` instead", None),
-                            ("Never touch e.g. the lockfile", None), ("Never write commits freely, see docs/git.md", None)]:
+                            ("Never touch e.g. the lockfile", None), ("Never write commits freely, see docs/git.md", None),
+                            ("Nobody edits `lib/ledger/generated/` by hand", "lib/ledger/generated/"),
+                            ("No one touches db/seed.sql", "db/seed.sql"), ("Hands off vendor/", "vendor/")]:
             self.assertEqual((enforce.suggest_matchers(text, []) or [{}])[0].get("match"), match, text)
         self.assertEqual(enforce.suggest_matchers("Never edit the application code", ["app/**"]), [])
+        self.assertEqual(enforce.suggest_matchers("Leave the web.old folder alone", ["web.old/**"])[0]["match"], "web.old/**")
         for text, hold in [("Leave internal/store/legacy.go alone until v2.0 is tagged", True),
                            ("Leave web.old/ alone", True), ("Leave it. Ship it alone", False)]:
             self.assertEqual(bool(scope.HOLD.search(text)), hold, text)

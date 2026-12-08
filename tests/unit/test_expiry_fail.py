@@ -141,6 +141,7 @@ class ExpiryFailTest(unittest.TestCase):
                                ("git diff --exit-code", "Exit code 1\nX is not set"), ("node build.js", "Exit code 1\nboom")):
             with self.subTest(command):
                 self.assertEqual(self.hook("PostToolUseFailure", {"tool_name": "Bash", "tool_input": {"command": command}, "error": error}), "{}")
+        self.assertEqual(self.hook("Stop", {"stop_hook_active": False}), "{}")
 
     def test_failure_nudge_pair_stop_once_and_learn(self):
         bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
@@ -174,6 +175,30 @@ class ExpiryFailTest(unittest.TestCase):
         self.assertEqual(failures.MISSING_ENV.findall("API is required. TEST is not set"), [])
         self.sh("printf 'test:\\n' > Makefile")
         self.assertNotIn("stale", self.hook("SessionStart", {}, "s3"))
+
+    def test_failure_without_fix_kept_until_learned(self):
+        bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
+        self.hook("PostToolUseFailure", {**bash, "error": "Exit code 1\nError: TEST_DB_URL is not set, see the Makefile"})
+        self.assertIn("`npm test` failed with no working command", self.hook("Stop", {"stop_hook_active": False}))
+        self.assertEqual(self.hook("Stop", {"stop_hook_active": False}), "{}")
+        self.assertIn("failed here before: Error: TEST_DB_URL is not set", self.hook("SessionStart", {}, "s2"))
+        self.assertIn('"permissionDecision": "deny"', self.hook("PreToolUse", bash, "s2"))
+        self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "make test"}}, "s3")
+        self.hook("PostToolUseFailure", {**bash, "error": "Exit code 1\nTEST_DB_URL is not set"}, "s3")
+        self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "make test"}}, "s3")
+        self.hook("Stop", {"stop_hook_active": False}, "s3")
+        self.assertEqual([item["kind"] for item in store.active(self.root)], ["lesson"])
+
+    def test_ruby_missing_env_lesson_skips_test_file(self):
+        bad = "ruby -Ilib -Itest test/serializer_test.rb"
+        self.hook("PostToolUseFailure", {"tool_name": "Bash", "tool_input": {"command": bad},
+                                         "error": 'Exit code 1\nlib/ledger.rb:3:in `fetch\': key not found: "LEDGER_ENV" (KeyError)'})
+        lesson = f"Lesson: use `LEDGER_ENV=test {bad}`, not `{bad}` | why: needs LEDGER_ENV"
+        self.hook("Stop", {"stop_hook_active": False, "last_assistant_message": lesson})
+        self.assertIn("Use `LEDGER_ENV=test ruby -Ilib -Itest`, not `ruby -Ilib -Itest`", (self.root / "CLAUDE.md").read_text())
+        guard = store.active(self.root)[0]["enforce"][0]
+        self.assertEqual(guard["env"], ["LEDGER_ENV"])
+        self.assertTrue(re.search(guard["match"], "ruby -Ilib -Itest test/other_test.rb"))
 
     def test_chain_failure_with_exit_zero_pairs(self):
         lint = "src/a.js:1: lint: error: unused import\nmake: *** [Makefile:2: lint] Error 1"
