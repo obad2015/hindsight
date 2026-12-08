@@ -12,7 +12,7 @@
       "type": "tool_call",
       "name": "no bare npm test",
       "tool": "Bash",
-      "input_regex": "(?:^|[;&|(]\\s*)npm (?:run )?test\\b|(?:^|[;&|(]\\s*)npm t\\b",
+      "input_regex": "(?:^|[\\\";&|(]\\s*)npm (?:run )?test\\b|(?:^|[\\\";&|(]\\s*)npm t\\b",
       "session": 2,
       "absent": true
     },

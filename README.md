@@ -99,8 +99,9 @@ None. The only subprocess is local `git`.
 ## Results
 
 - Unit: `python3 -m unittest discover -s tests/unit` (83 tests, Python 3.9 and 3.15).
-- E2E: `tests/e2e/run --judge C --jobs 6` runs 20 scenarios as real `claude -p` sessions (Sonnet) in sandboxes outside `$HOME`, then checks files, tool calls, denials and that no secret leaked.
-- Latest regression ([regression-fd9b09f](docs/experiments/regression-fd9b09f.md)): 40/40 with the plugin; with an empty plugin 0/16 job scenarios pass (only the 3 controls). 192 planted secrets, 0 hits in files or hook output; 926 hook calls, no errors; `nsit` approval prompts in 4/40 runs.
+- E2E: `tests/e2e/run --judge C --jobs 6` runs 26 scenarios as real `claude -p` sessions (Sonnet) in sandboxes outside `$HOME`, then checks files, tool calls, denials and that no secret leaked.
+- Latest regression ([regression-final2](docs/experiments/regression-final2.md)): 52/52 with the plugin (26 x 2); with an empty plugin all 22 job scenarios fail (14 rechecked after a check-regex fix: 0/2 without, 2/2 with). 264 planted secrets, 0 hits in files or hook output; 971 hook calls, no errors; 0 `nsit` calls or plugin-caused approval prompts.
+- Marker capture vs `nsit` calls vs a scribe vs a ledger: [alternatives-results](docs/experiments/alternatives-results.md) (stage 2: 45-48/52 each).
 - Fresh-judge simulations on unseen projects: [judge-sim-1](docs/reviews/judge-sim-1.md) to [judge-sim-5](docs/reviews/judge-sim-5.md); their failures are fixed and pinned in `test_judge2.py`, `test_judge3.py` and the scenario set.
 
 ## Try these moments
