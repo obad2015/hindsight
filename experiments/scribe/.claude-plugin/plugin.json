@@ -1,5 +1,0 @@
-{
-  "name": "never-say-it-twice-scribe",
-  "version": "0.0.1",
-  "description": "Experiment: never-say-it-twice where hooks write memory on their own, with one small model call on detected moments."
-}

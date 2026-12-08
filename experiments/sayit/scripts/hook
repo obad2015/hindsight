@@ -1,9 +1,0 @@
-#!/bin/sh
-[ "$NSIT_CHILD" = 1 ] && exit 0
-if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
-  [ "$1" = SessionStart ] && echo '{"systemMessage": "never-say-it-twice: python3 >= 3.9 not found, plugin inactive"}'
-  exit 0
-fi
-here="$(cd "$(dirname "$0")/.." && pwd)"
-PYTHONPATH="$here/lib:${NSIT_CORE:-$(cd "$here/../.." && pwd)/solution/lib}" python3 -m alt_sayit "$1"
-exit 0
