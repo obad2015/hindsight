@@ -27,6 +27,7 @@ MISSING_ENV = re.compile(r"\b([A-Z][A-Z0-9]*_[A-Z0-9_]+|PATH|HOME|PORT|DEBUG|TMP
                          r"|environment variable\s+['\"]?([A-Z][A-Z0-9_]{2,})"
                          r"|['\"]([A-Z][A-Z0-9]*_[A-Z0-9_]+)['\"]\s+(?:is\s+)?(?:not found|missing|undefined)"
                          r"|(?:not found|missing|undefined)[:\s]+(?:(?:key|variable|env)\s+)?['\"]([A-Z][A-Z0-9]*_[A-Z0-9_]+)['\"]")
+KEEP = re.compile(r"(?i)missing script|no rule to make target|see the (?:makefile|readme)")
 ERROR_OUTPUT = re.compile(r"^(?:\w*Error\b|error\b|.*\berror:|npm ERR!|.*\*\*\* \[.*\] Error \d|FAIL(?:ED)?\b|Traceback \(|.*: command not found|.*No such file or directory)", re.M)
 
 
@@ -82,6 +83,7 @@ def bad_regex(bad: str, end: str = r"(?:\s|$)") -> str:
     return "^" + r"\s+".join(re.escape(word) for word in words) + end
 
 
+EXACT = r"(?:\s+\d*>.*)?\s*$"
 LAUNCH = ("-m", "run", "run-script", "exec", "compose", "dlx", "x", "workspace")
 
 
@@ -97,9 +99,10 @@ def _program(bad: str) -> str:
     return " ".join(head)
 
 
-def _guard_for(bad: str, good: str, env: List[str]) -> Optional[dict]:
+def _guard_for(bad: str, good: str, env: List[str], tail: str) -> Optional[dict]:
     exempt = any(re.search(enforce.ENV_SET.format(re.escape(name)), good) for name in env)
-    for regex in (bad_regex(_program(bad)), bad_regex(bad), bad_regex(bad, r"(?:\s+\d*>.*)?\s*$")):
+    ends = (tail + r"(?:\s|$)", tail + r"(?:\s|$)", tail + EXACT)
+    for regex in (bad_regex(word, end) for word, end in zip((_program(bad), bad, bad), ends)):
         if exempt or not any(scope.regex_hit(regex, part) for part in scope.subcommands(good)):
             return {"tool": "Bash", "match": regex, "level": "remind"}
     return None
@@ -107,11 +110,14 @@ def _guard_for(bad: str, good: str, env: List[str]) -> Optional[dict]:
 
 def keep_failure(root: Path, failure: dict) -> Optional[dict]:
     bad = failure["cmd"]
-    matcher = {"tool": "Bash", "match": bad_regex(_program(bad)), "level": "remind",
-               **{key: failure[key] for key in ("dir", "env") if failure.get(key)}}
     text = (f"`{bad}` failed here before: {failure['error'][:100]}. "
             "Check how the project runs it (Makefile/scripts) before running it.")
-    return store.add(root, {"text": text, "who": store.who(root), "kind": "failure", "enforce": [matcher]})
+    return store.add(root, {"text": text, "who": store.who(root), "kind": "failure",
+                            "scope": {"paths": [], "commands": [bad_regex(bad, EXACT)], "task": []}})
+
+
+def _bare(command: str) -> str:
+    return " ".join(word for word in command.split() if not re.match(r"[A-Za-z_]\w*=", word))
 
 
 def _parts(command: str) -> List[str]:
@@ -145,13 +151,18 @@ def _record(ctx, event: dict, command: str, error: str, script: bool = False, na
     seen = ctx.state.setdefault("failures", [])
     named = named or _learnable(error)
     script_error = script and bool(_first_error_line(error)) and not ASSERTION.search(error)
-    if "--exit-code" in command.split() or not (named or script_error) or any(failure["cmd"] == command for failure in seen):
+    env = sorted({name for pair in MISSING_ENV.findall(error) for name in pair if name})
+    if "--exit-code" in command.split() or not (named or script_error):
+        return None
+    same = [failure for failure in seen if _bare(failure["cmd"]) == _bare(command)]
+    for failure in same:
+        failure["env"] = sorted({*failure.get("env", []), *env})
+    if any(failure["cmd"] == command for failure in same):
         return None
     first = redact.scrub(_first_error_line(error), str(ctx.root))
     full = _normalize((event.get("tool_input") or {}).get("command") or "", ctx.root)
     folder = next((folder for part, folder in reversed(scope.part_dirs(full)) if part.startswith(command)), "")
-    env = sorted({name for pair in MISSING_ENV.findall(error) for name in pair if name})
-    seen.append({"cmd": command, "error": first, "named": named,
+    seen.append({"cmd": command, "error": first, "named": named, "keep": bool(env or KEEP.search(error)),
                  "dir": scope.rel_path(ctx.root, event.get("cwd"), folder), "env": env})
     del seen[:-10]
     return {"additionalContext": (
@@ -180,6 +191,10 @@ def _on_success(event: dict, ctx) -> Optional[dict]:
         return None
     every = _parts(command)
     parts = [part for part in every if _runner(part)]
+    if PIPE_TAIL.sub("", command) == command:
+        for item in ctx.memory["items"]:
+            if item["status"] == "active" and item.get("kind") == "failure" and any(scope.regex_hit(regex, part) for regex in item["scope"]["commands"] for part in every):
+                store.update(ctx.root, item["id"], status="superseded")
     response = event.get("tool_response")
     output = f"{response.get('stdout') or ''}\n{response.get('stderr') or ''}" if isinstance(response, dict) else str(response or "")
     if parts and len(every) > 1 and (CAUSE.search(output) or ERROR_OUTPUT.search(output)) and not ASSERTION.search(output):
@@ -212,10 +227,11 @@ def learn(root: Path, args) -> int:
     bad, good = (" ".join(value.split()) for value in (args.bad, args.good))
     why = args.why
     failed = next((f for f in reversed(store.latest_state(root).get("failures", [])) if f["cmd"] == bad), None)
-    bad, good = (" ".join(word for word in value.split() if not TEST_FILE.search(word)) or value for value in (bad, good))
-    matcher = _guard_for(bad, good, (failed or {}).get("env", []))
-    if matcher and failed:
-        matcher.update({key: failed[key] for key in ("dir", "env") if failed.get(key)})
+    env = sorted({name for f in store.latest_state(root).get("failures", []) if _bare(f["cmd"]) == _bare(bad) for name in f.get("env", [])})
+    plain = " ".join(word for word in bad.split() if not TEST_FILE.search(word)) or bad
+    matcher = _guard_for(plain, good, env, r"\s+\S*(?:test|spec)\S*" * (plain != bad))
+    if matcher and failed and failed.get("dir"):
+        matcher["dir"] = failed["dir"]
     with store.locked(root):
         try:
             found = render.find(root, redact.scrub(args.replace, root_str)) if args.replace else None
@@ -228,8 +244,11 @@ def learn(root: Path, args) -> int:
         if item is None:
             print("nsit: not learned, it looks like a secret", file=sys.stderr)
             return 1
+        known_env = {name for old in item.get("enforce") or [] if matcher and old["match"] == matcher["match"] for name in old.get("env", [])}
+        if matcher and (env or known_env):
+            matcher["env"] = sorted({*env, *known_env})
         for old in store.active(root):
-            if old.get("kind") == "failure" and any(scope.regex_hit(m["match"], bad) for m in old["enforce"]):
+            if old.get("kind") == "failure" and any(scope.regex_hit(regex, bad) for regex in old["scope"]["commands"]):
                 store.update(root, old["id"], status="superseded", superseded_by=item["id"])
         render.remove(root, item)
         try:
@@ -251,7 +270,7 @@ def learn(root: Path, args) -> int:
     if matcher is None:
         print(f"nsit: no Bash guard, any match of `{bad}` would also match `{good}`")
     else:
-        exact = " (the whole command only, so the working one is not matched)" * (matcher["match"] == bad_regex(bad, r"(?:\s+\d*>.*)?\s*$"))
+        exact = " (the whole command only, so the working one is not matched)" * matcher["match"].endswith(EXACT)
         print(f"reminding before Bash matching {matcher['match']}{exact}")
     return 0
 

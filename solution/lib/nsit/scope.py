@@ -20,8 +20,8 @@ GIT_READ = {"diff", "log", "show", "status", "ls-files", "grep", "blame", "rev-p
 BRANCH_LIST = {"-a", "-r", "-v", "-vv", "--all", "--remotes", "--list"}
 NSIT_READ = {"list", "why"}
 PROHIBIT = re.compile(r"(?i)\b(?:(?:never|don'?t|do not|no)\s+(?:hand[- ]?)?(?:edit|touch|modify|change|write)"
-                      r"|(?:nobody|no[- ]one)\s+(?:ever\s+)?(?:hand[- ]?)?(?:edit|touch|modif|change|write)\w*"
-                      r"|hands off|leave\b(?:[^.]|\.(?=\w))*\balone)")
+                      r"|(?:nobody|no[- ]one)\s+(?:ever\s+)?(?:hand[- ]?)?(?:edits|touches|modifies|changes|writes)\b"
+                      r"|hands off(?=\s+`?(?:[\w.*?-]*/|[\w*?-]+\.[A-Za-z*?]))|leave\b(?:[^.]|\.(?=\w))*\balone)")
 SURE_PATH = re.compile(
     PROHIBIT.pattern + r"\s+(?:(?:the|any|anything|files?|in|under)\s+)*`?"
     r"(?P<path>[\w.*?-]*/[\w.*?/-]*|(?!(?:e\.g|i\.e)\b)[\w*?-]+\.[A-Za-z*?][\w*?]*)"
@@ -36,9 +36,13 @@ AWK_WRITES = re.compile(r"[>|]|\bsystem\b|\bgetline\b|^-i|^--inplace")
 READ_WRITES = re.compile(r"--output\b|--ext-diff\b|--pre\b|-fprint|-fls\b|--open-files-in-pager|\s-O")
 NEGATED = re.compile(r"(?:\bnot|\bnever|\binstead of|\bavoid|\bno longer)\s*$", re.I)
 DIR_FLAGS = ("--prefix", "-C", "--cwd", "--dir", "--directory")
-SIGNIFICANT = re.compile(r"[a-z0-9]{4,}")
+SIGNIFICANT = re.compile(r"[a-z0-9][\w./-]{2,}[a-z0-9]")
 COMMON = {"that", "this", "with", "from", "when", "what", "which", "have", "here", "there", "then", "them", "they", "into",
           "only", "also", "just", "will", "should", "would", "could", "your", "about", "before", "after", "make", "need"}
+GENERIC = {"always", "never", "every", "some", "more", "does", "done", "like", "want", "same", "were", "been", "where", "other",
+           "please", "again", "still", "help", "look", "check", "build", "test", "tests", "file", "files", "code", "change",
+           "changes", "update", "work", "works", "thing", "time", "first", "last", "page", "user", "data", "output", "error",
+           "issue", "problem", "today", "something", "know", "keep", "sure", "right", "wrong", "good", "fine", "used", "using"}
 POSITIVE = re.compile(r"(?i)\b(?:run|use|using|with|via|call|execute)\s*$")
 PROHIBITION = re.compile(r"(?i)\b(?:never|not|no|avoid|stop)\b|n['’]t\b")
 CLAUSE_END = re.compile(r"[.!?;,](?:\s|$)")
@@ -320,7 +324,9 @@ def _on_prompt(event: dict, ctx) -> Optional[dict]:
     for item in _active(ctx):
         keywords = item["scope"].get("task", [])
         named = any(re.search(rf"(?i)\b{re.escape(word)}\b", prompt) for word in keywords)
-        if keywords and (named or len(said & set(SIGNIFICANT.findall(item["text"].lower()))) >= 2) and first_time(ctx.state, item["id"]):
+        shared = said & set(SIGNIFICANT.findall(item["text"].lower()))
+        distinct = any(re.search(r"[\d/._]", word) or word not in GENERIC for word in shared)
+        if keywords and (named or (len(shared) >= 2 and distinct)) and first_time(ctx.state, item["id"]):
             hits.append(item)
     if not hits:
         return None

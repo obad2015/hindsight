@@ -186,10 +186,10 @@ def _stop(event: dict, ctx) -> Optional[dict]:
         messages.append(banner(argv, code, out, err))
     kept = ctx.state.setdefault("failures_kept", [])
     for failure in [] if ctx.state.get("learned") or pair else ctx.state.get("failures", []):
-        if failure.get("named") and failure["cmd"] not in kept and failures.keep_failure(ctx.root, failure):
+        if failure.get("keep") and failure["cmd"] not in kept and failures.keep_failure(ctx.root, failure):
             kept.append(failure["cmd"])
             messages.append(f"never-say-it-twice kept: `{failure['cmd']}` failed with no working command yet; "
-                            "the next run of it is checked first")
+                            "the cause is shown before it runs again")
     result = {"systemMessage": "\n".join(messages)} if messages else {}
     if ended and denied and not ctx.state.get(CONTINUED) and not event.get("stop_hook_active"):
         ctx.state[CONTINUED] = True
