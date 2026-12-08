@@ -1,0 +1,5 @@
+{
+  "name": "never-say-it-twice-sayit",
+  "version": "0.0.1",
+  "description": "Experiment: never-say-it-twice where Claude records memory with one marker line in its reply, parsed by the Stop hook."
+}
