@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from nsit import capture, cli, grammar, redact
+from nsit import capture, cli, enforce, grammar, redact, render, store
 
 PROTOCOL = """never-say-it-twice keeps this project's decisions. It reads marker lines in your replies (own line, at line start, outside code fences) and stores them at the end of the turn; no command or tool call is involved, and the user sees what was kept.
 - A decision, convention, preference, "from now on" rule, temporary hold, ownership or the reason behind a habit that the user states, also in passing mid-task, gets one line in the reply:
@@ -23,9 +23,9 @@ PROTOCOL = """never-say-it-twice keeps this project's decisions. It reads marker
 - Secrets: the setting name and what it is for, never its value.
 - Questions, chit-chat and details of the current task only get no marker.
 - The user can run `nsit list` and `nsit why <path>` to see kept rules."""
-MARKER = re.compile(r"^\s*(?:[-*>]\s+)?`?\**(Memory|Lesson|Guard|Done)\**:\**\s*(.+?)`?\s*$")
+MARKER = re.compile(r"^ {0,3}(?:[-*]\s+)?\**(Memory|Lesson|Guard|Done)\**:\**\s*(.+?)\s*$")
 FIELD = re.compile(r"\s+\|\s+(?=(?:why|who|where|until|replaces|rule):)")
-LESSON = re.compile(r"(?i)^use\s+(.+?),?\s+not\s+(.+)$")
+LESSON = re.compile(r"(?i)^use\s+(`[^`]+`|.+?(?=,\s+not\s)|.+?),?\s+not\s+(.+)$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SEEN = "marker_seen"
 CONTINUED = "marker_continued"
@@ -36,16 +36,18 @@ def _plain(value: str) -> str:
 
 
 def markers(text: str) -> List[Tuple[str, str]]:
-    found, fenced = [], False
+    found, fenced, pre = [], False, False
     for line in text.splitlines():
         if re.match(r"\s*(?:```|~~~)", line):
             fenced = not fenced
+        elif not fenced and (pre or re.search(r"(?i)<pre\b", line)):
+            pre = not re.search(r"(?i)</pre>", line)
         elif not fenced and (match := MARKER.match(line)):
             found.append((match.group(1), match.group(2)))
     return found
 
 
-def turn_text(event: dict) -> Tuple[str, bool]:
+def turn_text(event: dict) -> Tuple[List[str], bool]:
     texts, denied = [], False
     try:
         lines = Path(event.get("transcript_path") or "").read_text(errors="replace").splitlines()
@@ -64,7 +66,7 @@ def turn_text(event: dict) -> Tuple[str, bool]:
                                for b in blocks if isinstance(b, dict))
         if entry.get("type") == "assistant":
             texts[:0] = [b.get("text") or "" for b in blocks if b.get("type") == "text"]
-    return "\n".join([*texts, event.get("last_assistant_message") or ""]), denied
+    return [*texts, event.get("last_assistant_message") or ""], denied
 
 
 def _until(value: str) -> List[str]:
@@ -119,7 +121,7 @@ def banner(argv: List[str], code: int, out: str, err: str) -> str:
     if code:
         return f"never-say-it-twice did not keep `{argv[0]}` marker: {(err or out).splitlines()[-1] if (err or out) else 'invalid'}"
     first = out.splitlines()[0] if out else ""
-    where = re.search(r" in (.+?)(?:: | \(store only\))", first)
+    where = re.search(r"^(?:remembered|learned) \w+ in (.+?)(?:: | \(store only\))", out, re.M)
     target = where.group(1) if where else ".claude/nsit/memory.json"
     if argv[0] == "remember":
         return f"never-say-it-twice kept: {argv[2]} -> {target}"
@@ -128,15 +130,31 @@ def banner(argv: List[str], code: int, out: str, err: str) -> str:
     return f"never-say-it-twice {first}"
 
 
+def _held(argv: List[str], ctx) -> Optional[str]:
+    if argv[0] != "expire" and "--replace" not in argv:
+        return None
+    blocking = [item for item in store.active(ctx.root) if enforce._blocking(item)]
+    if argv[0] == "expire":
+        said = {*ctx.state.get(enforce.USER_DONE, []), *ctx.state.get(capture.CREATED, [])}
+        return argv[1] if argv[1] not in said or any(item["id"] == argv[1] for item in blocking) else None
+    try:
+        found = render.find(ctx.root, argv[argv.index("--replace") + 1])
+    except LookupError:
+        return None
+    line = (found.path.relative_to(ctx.root).as_posix(), found.line)
+    asked = ctx.state.get(enforce.USER_LIFT) or {}
+    return next((item["id"] for item in blocking
+                 if (item.get("file"), item.get("line")) == line and not asked.get(item["id"])), None)
+
+
 def _stop(event: dict, ctx) -> Optional[dict]:
     seen = ctx.state.setdefault(SEEN, [])
     messages, ended = [], False
-    text, denied = turn_text(event)
-    for kind, body in markers(text):
+    texts, denied = turn_text(event)
+    for kind, body in dict.fromkeys(found for text in texts for found in markers(text)):
         digest = hashlib.sha1(f"{kind}:{body}".encode()).hexdigest()[:16]
         if digest in seen:
             continue
-        seen.append(digest)
         if redact.looks_like_credential(body) or redact.contains_secret(body, str(ctx.root)):
             messages.append(f"never-say-it-twice did not keep a {kind} marker: {redact.CREDENTIAL_REASON}")
             continue
@@ -144,14 +162,23 @@ def _stop(event: dict, ctx) -> Optional[dict]:
         if argv is None:
             messages.append(f"never-say-it-twice did not understand a {kind} marker")
             continue
+        held = _held(argv, ctx)
+        if held:
+            messages.append(f"never-say-it-twice: only the user can end rule {held}")
+            continue
+        seen.append(digest)
         code, out, err = run_cli(ctx.root, argv)
         messages.append(banner(argv, code, out, err))
+        kept = re.search(r"^remembered (\w+) in ", out, re.M)
+        if kept and not code:
+            ctx.state.setdefault(capture.CREATED, []).append(kept.group(1))
         ctx.state["learned"] = ctx.state.get("learned") or (kind == "Lesson" and not code)
         ended = ended or (kind == "Done" and not code)
     del seen[:-200]
     pair = ctx.state.get("pair")
     if pair and not ctx.state.get("learned"):
-        argv = ["learn", "--good", pair["good"], "--bad", pair["bad"], "--why", pair.get("error") or ""]
+        known = any(item["text"] == f"Use `{pair['good']}`, not `{pair['bad']}`" for item in store.active(ctx.root))
+        argv = ["learn", "--good", pair["good"], "--bad", pair["bad"], "--why", "" if known else pair.get("error") or ""]
         code, out, err = run_cli(ctx.root, argv)
         ctx.state["learned"] = True
         messages.append(banner(argv, code, out, err))

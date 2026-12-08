@@ -39,7 +39,7 @@ CORRECTION = re.compile(
     re.I,
 )
 DONE = re.compile(
-    r"\b(?:merged|landed|shipped|tagged|is over|done with|no longer|finished|signed off|approved|went live|is live|is done|rolled out|completed|freeze (?:is |has been |was )?lifted)\b", re.I
+    r"\b(?:merged|landed|shipped|tagged|is over|done with|no longer|finished|signed off|approved|went live|is live|is done|rolled out|completed|green light|freeze (?:is |has been |was )?lifted)\b", re.I
 )
 CONDITION_CLAUSE = re.compile(r"\b(?:until|till|unless|once)\b.*", re.I)
 

@@ -210,7 +210,7 @@ def learn(root: Path, args) -> int:
             return 1
         known = {old["id"] for old in store.load(root)["items"]}
         item = store.add(root, {"text": f"Use `{good}`, not `{bad}`", "why": why, "who": store.who(root),
-                                "kind": "lesson", "enforce": [matcher] if matcher else []})
+                                "kind": "lesson", "enforce": [matcher] if matcher else []}, replace=True)
         if item is None:
             print("nsit: not learned, it looks like a secret", file=sys.stderr)
             return 1

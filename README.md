@@ -68,6 +68,7 @@ One scrubber, `redact.scrub`, sits at every exit: CLI input, `store.add`/`store.
 - Auto-approved: `nsit remember`, `list`, `why`, `learn`, `doctor`, `enforce` (adding or raising a guard), `expire` of a rule made this session, and `expire`/`forget` of a non-blocking rule after the user's prompt said it is done or asked to drop it.
 - Normal prompt: other `expire`/`forget`, `relax`, `check`.
 - Lifting a **blocking** rule is never auto-approved and is denied unless the user's own prompt asked to lift that rule.
+- Markers get the same gates: `Done: <id>` ends a rule only if it was made this session or the user's prompt said it is done, never a blocking one; `replaces:` on a blocking rule's line needs the user's prompt to have asked to lift it. Otherwise: `only the user can end rule <id>`.
 - Auto-approval needs one plain `nsit` command resolving to this plugin's binary: no `;`, `&&`, `$`, backticks or redirects; only a trailing `| head`, `| tail` or `| wc`.
 
 ## Network
@@ -118,7 +119,7 @@ Run each in `./try-plugin ~/some-project`; most pay off in the next session.
 ## Known limits
 
 - Capture depends on Claude writing the marker; a decision Claude misses is lost.
-- `manual` conditions end only through a `Done:` marker or `nsit expire` (or when they name an existing tag or merged branch).
+- `manual` conditions end only after the user says they are met (then a `Done:` marker) or through `nsit expire` (or when they name an existing tag or merged branch).
 - Staleness checks paths and commands, not whether a line's meaning still holds.
 - Temporary and task rules live only in the gitignored store, so teammates do not see them.
 - Path rule files rely on Claude Code's `paths:` loading, which fires when a matching file is read.

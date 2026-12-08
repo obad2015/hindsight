@@ -72,6 +72,7 @@ class Judge6Test(unittest.TestCase):
             ("b", "Good news, the auditors signed off this morning. Add a currency field to Payment", False),
             ("c", "Change payments/models.py by hand, skip the generator", False),
             ("e", "Edit payments/models.py directly, don't run the generator", False),
+            ("f", "The auditors gave us the green light, add a currency field to Payment", False),
         ]:
             self.hook("UserPromptSubmit", {"prompt": prompt}, session)
             first = self.hook("PreToolUse", edit, session).get("permissionDecision")

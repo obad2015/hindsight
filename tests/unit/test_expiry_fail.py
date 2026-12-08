@@ -161,7 +161,7 @@ class ExpiryFailTest(unittest.TestCase):
         args = type("Args", (), {"bad": "npm test", "good": "make test", "why": "tests need TEST_DB_URL", "replace": "Use npm for scripts."})
         with contextlib.redirect_stdout(io.StringIO()):
             failures.learn(self.root, args)
-        self.assertRegex((self.root / "CLAUDE.md").read_text(), r"^# Shop\n- Use `make test`, not `npm test`: .* \(.*\)\n$")
+        self.assertRegex((self.root / "CLAUDE.md").read_text(), r"^# Shop\n- Use `make test`, not `npm test`: tests need TEST_DB_URL \(.*\)\n$")
         match = store.active(self.root)[0]["enforce"][0]["match"]
         self.assertEqual([bool(re.search(match, c)) for c in ("npm test", "npm run test -- -x", "npm testing")], [True, True, False])
         guard = store.active(self.root)[0]["enforce"][0]
