@@ -110,8 +110,8 @@ def _guard_for(bad: str, good: str, env: List[str], tail: str) -> Optional[dict]
 
 def keep_failure(root: Path, failure: dict) -> Optional[dict]:
     bad = failure["cmd"]
-    text = (f"`{bad}` failed here before: {failure['error'][:100]}. "
-            "Check how the project runs it (Makefile/scripts) before running it.")
+    text = (f"`{bad}` failed here last time: {failure['error'][:100].rstrip('.')}. Check how the project runs it "
+            "(Makefile/scripts/README) first; re-run only if the setup is now fixed.")
     return store.add(root, {"text": text, "who": store.who(root), "kind": "failure",
                             "scope": {"paths": [], "commands": [bad_regex(bad, EXACT)], "task": []}})
 

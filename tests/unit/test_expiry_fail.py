@@ -176,18 +176,17 @@ class ExpiryFailTest(unittest.TestCase):
         self.sh("printf 'test:\\n' > Makefile")
         self.assertNotIn("stale", self.hook("SessionStart", {}, "s3"))
 
-    def test_failure_without_fix_kept_as_context_until_fixed(self):
+    def test_failure_without_fix_denies_once_per_session_until_fixed(self):
         bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
         self.hook("PostToolUseFailure", {**bash, "error": "Exit code 1\nError: TEST_DB_URL is not set, see the Makefile"})
         self.assertIn("`npm test` failed with no working command", self.hook("Stop", {"stop_hook_active": False}))
         self.assertEqual(self.hook("Stop", {"stop_hook_active": False}), "{}")
-        self.assertIn("failed here before: Error: TEST_DB_URL is not set", self.hook("SessionStart", {}, "s2"))
+        self.assertIn("failed here last time: Error: TEST_DB_URL is not set", self.hook("SessionStart", {}, "s2"))
         self.assertNotIn("failed here", self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "npm test -- -x"}}, "s2"))
-        self.hook("UserPromptSubmit", {"prompt": "No, not again, that is wrong"}, "s2")
         for session in ("s2", "s3"):
-            out = self.hook("PreToolUse", bash, session)
-            self.assertNotIn("deny", out)
-            self.assertIn("failed here before", out)
+            self.assertIn('"deny"', self.hook("PreToolUse", bash, session))
+            self.hook("UserPromptSubmit", {"prompt": "No, not again, that is wrong"}, session)
+            self.assertEqual(self.hook("PreToolUse", bash, session), "{}")
         self.assertEqual(store.active(self.root)[0]["violations"], 0)
         self.hook("PostToolUse", bash, "s4")
         self.assertEqual(store.active(self.root), [])

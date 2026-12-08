@@ -364,7 +364,7 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
         by_path = any(glob_match(glob, rel) for glob in where.get("paths", []) for rel in {*paths, *targets})
         if (by_command or by_path) and first_time(ctx.state, item["id"]):
             hits.append(item)
-            if by_path and (item.get("until") or HOLD.search(item["text"])):
+            if (by_path and (item.get("until") or HOLD.search(item["text"]))) or (by_command and item.get("kind") == "failure"):
                 holds.append(item)
     if not hits:
         return None
@@ -376,7 +376,7 @@ def _on_pre_tool(event: dict, ctx) -> Optional[dict]:
     if notes == hits:
         return context
     target = paths[0] if paths else "<path>"
-    reason = deny_text([deny_reason(i) for i in holds], target)
+    reason = deny_text([f"never-say-it-twice: {i['text']}" if i.get("kind") == "failure" else deny_reason(i) for i in holds], target)
     return {"permissionDecision": "deny", "permissionDecisionReason": reason, **(context if notes else {})}
 
 
