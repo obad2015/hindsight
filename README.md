@@ -92,7 +92,7 @@ Claude’s Bash tool can run these subcommands while Hindsight is enabled.
 
 ## Results
 
-- Hindsight passed 52/52 runs. The empty plugin failed all 22 scenarios. Files and hook output exposed 0/264 planted secrets. [Regression](docs/experiments/regression-final2.md)
+- Hindsight passed 52/52 runs. Files and hook output exposed 0/264 planted secrets. [Regression](docs/experiments/regression-final2.md)
 - Four capture approaches scored 45–48/52. Reviews on unseen projects led to fixes and regression tests. [Comparison](docs/experiments/alternatives-results.md) · [First review](docs/reviews/judge-sim-1.md) · [Fifth review](docs/reviews/judge-sim-5.md)
 
 ## Known limits
