@@ -180,7 +180,7 @@ def _git_renames(root: Path) -> Dict[str, str]:
 
 
 def _git_lines(root: Path, *args: str) -> List[str]:
-    return (store.git(root, *args) or "").splitlines()
+    return (store.git(root, "-c", "core.quotepath=off", *args) or "").splitlines()
 
 
 def _gitignored(root: Path, rels: List[str]) -> set:

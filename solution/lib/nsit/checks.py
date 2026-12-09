@@ -16,13 +16,13 @@ class Command(NamedTuple):
 
 
 def _changes(root: Path, message_file: Optional[str]) -> tuple:
-    staged = (store.git(root, "diff", "--cached", "--name-only", timeout=10) or "").splitlines()
+    staged = (store.git(root, "-c", "core.quotepath=off", "diff", "--cached", "--name-only", timeout=10) or "").splitlines()
     if message_file:
         lines = Path(message_file).read_text().splitlines()
         return staged, "\n".join(line for line in lines if not line.startswith("#"))
     if staged:
         return staged, ""
-    head = store.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "HEAD", timeout=10) or ""
+    head = store.git(root, "-c", "core.quotepath=off", "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "HEAD", timeout=10) or ""
     return head.splitlines(), store.git(root, "log", "-1", "--format=%B", timeout=10) or ""
 
 

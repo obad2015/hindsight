@@ -67,6 +67,7 @@ class ExtensionsTest(unittest.TestCase):
             ("allow marker", GEN, "src/gen/a.ts", "regen [nsit-allow]", 0),
             ("unguarded path", GEN, "src/app.ts", "wip", 0),
             ("bad command in Makefile", NPM, "Makefile", "wip", 1),
+            ("non-ascii guarded path", GEN, "src/gen/caf\u00e9.ts", "wip", 1),
         ]
         for name, item, path, message, count in cases:
             with self.subTest(name):

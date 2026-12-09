@@ -211,6 +211,10 @@ class ScopeEnforceTest(unittest.TestCase):
                          [None, [{"tool": "Edit", "match": "web/legacy/", "level": "remind"}]])
         self.assertIn("guarding edits to web/legacy/", out)
 
+    def test_rule_globs_keep_brace_commas(self):
+        text = '---\npaths: ["apps/{web,api}/**", lib/**]\n---\n- rule\n'
+        self.assertEqual(scope._rule_globs(text), ["apps/{web,api}/**", "lib/**"])
+
     def test_pure_helpers(self):
         for text, match in [("Never edit files in `src/gen/` by hand", "src/gen/"), ("Don't touch api/schema.yaml.", "api/schema.yaml"),
                             ("Money lives in `src/billing/`", None), ("Never edit files in src/gen/; run make gen", "src/gen/"),

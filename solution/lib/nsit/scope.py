@@ -387,7 +387,7 @@ def _rule_globs(text: str) -> List[str]:
     found = re.search(r"^paths:[ \t]*(.*)$((?:\n[ \t]+-.*)*)", front, re.M)
     if not found:
         return []
-    raw = re.split(r"[,\n]", found.group(1).strip("[] ") + found.group(2))
+    raw = re.split(r"\n|,(?![^{]*})", found.group(1).strip("[] ") + found.group(2))
     return [glob.strip(" \t-\"'") for glob in raw if glob.strip(" \t-\"'")]
 
 

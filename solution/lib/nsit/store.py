@@ -42,7 +42,7 @@ def project_root(cwd: str) -> Path:
 
 def git(root: Path, *args: str, timeout: float = 2, stdin: Optional[str] = None) -> Optional[str]:
     try:
-        done = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, text=True, errors="replace", timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None

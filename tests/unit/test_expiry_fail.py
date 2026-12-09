@@ -135,6 +135,10 @@ class ExpiryFailTest(unittest.TestCase):
             self.assertEqual(expiry._cached_branch(self.root, state, "x", "2026-01-01", True), {"a": 1})
             self.assertEqual(expiry._cached_branch(self.root, state, "x", "2026-02-01", True), {"b": 2})
 
+    def test_git_lines_non_ascii_unquoted(self):
+        self.sh("git init -q", "touch café.ts")
+        self.assertEqual(stale._git_lines(self.root, "ls-files", "--others"), ["café.ts"])
+
     def test_mv_quoted_names_map_whole(self):
         self.assertEqual(stale._moves("mv 'old name' 'new name'", self.root, str(self.root)), {"old name": "new name"})
         self.assertEqual(stale._moves("mv old new x'", self.root, str(self.root)), {})
