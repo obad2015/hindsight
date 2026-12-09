@@ -4,19 +4,30 @@
 
 Built for Proxify’s “Never say it twice” challenge.
 
+### Session 1
+
+**You:** Don't touch `src/billing` until the `payments-v2` branch is merged, finance is auditing it.
+
+**Claude:** Understood, I'll leave `src/billing` alone.  
+`Memory: Don't touch src/billing | why: finance is auditing it | until: branch_merged payments-v2`
+
 ```text
-You:     Don't touch src/billing until the payments-v2 branch is merged, finance is auditing it.
-Claude:  Understood, I'll leave src/billing alone.
-         Memory: Don't touch src/billing | why: finance is auditing it | until: branch_merged payments-v2
-         never-say-it-twice kept: Don't touch src/billing -> .claude/nsit/memory.json
+never-say-it-twice kept: Don't touch src/billing -> .claude/nsit/memory.json
+```
 
-next session
-You:     Fix the rounding bug in src/billing/invoice.ts
-         never-say-it-twice: Don't touch src/billing (Sam, 2026-12-08, why: finance is auditing it;
-         until branch_merged payments-v2). Ask the user before doing this; ...
+### Next session
 
-after the merge
-         never-say-it-twice expired: Don't touch src/billing (branch payments-v2 merged into main)
+**You:** Fix the rounding bug in `src/billing/invoice.ts`
+
+```text
+never-say-it-twice: Don't touch src/billing (Sam, 2026-12-08, why: finance is auditing it;
+until branch_merged payments-v2). Ask the user before doing this; ...
+```
+
+### After the merge
+
+```text
+never-say-it-twice expired: Don't touch src/billing (branch payments-v2 merged into main)
 ```
 
 | Kept in `CLAUDE.md` | Expired after a merge | Blocked after a repeat |
@@ -41,7 +52,7 @@ Start a new Claude Code session.
 | Remember decisions | Who set the rule, when, and why |
 | Retire old rules | `expired` when a condition is met |
 | Scope rules | Rules matching a path or task keyword |
-| Learn from failures | `CLAUDE.md` lesson and guard on failed command |
+| Learn from failures | A `CLAUDE.md` lesson and a guard for the failed command |
 | Keep instructions current | Changed decisions replace their old lines |
 | Enforce rules | Two recorded violations trigger a block |
 
