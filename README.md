@@ -1,8 +1,8 @@
 # Hindsight
 
-**Say it once. Claude keeps it, scopes it, retires it when it stops being true, and blocks it when it keeps being broken.**
+**Say it once.** Claude Code remembers project rules, applies them where they matter, retires them when they expire, and blocks repeated violations.
 
-Hindsight gives Claude Code a project memory. Built for Proxify’s “Never say it twice” challenge.
+Built for Proxify’s “Never say it twice” challenge.
 
 ```text
 You:     Don't touch src/billing until the payments-v2 branch is merged, finance is auditing it.
@@ -19,91 +19,73 @@ after the merge
          never-say-it-twice expired: Don't touch src/billing (branch payments-v2 merged into main)
 ```
 
+| Kept in `CLAUDE.md` | Expired after a merge | Blocked after a repeat |
+|---|---|---|
+| ![Kept rule](docs/img/kept.png) | ![Expired rule](docs/img/expired.png) | ![Blocked action](docs/img/blocked.png) |
+
 ## Install
+
+Requires Claude Code, macOS or Linux, and `python3` 3.9+. Git is optional and enables branch-merge checks.
 
 ```text
 /plugin marketplace add obad2015/hindsight
 /plugin install hindsight@obad2015
 ```
 
-Start a new Claude Code session. Requires macOS or Linux and `python3` >= 3.9. Git is optional and enables checks for merged branches.
-
-## Private by design
-
-Claude writes a one-line marker in its reply, and a local hook saves the rule in your project. You can read and diff the files directly.
-
-| Kept in `CLAUDE.md` | Expired after a merge | Blocked after a repeat |
-|---|---|---|
-| ![Kept rule](docs/img/kept.png) | ![Expired rule](docs/img/expired.png) | ![Blocked action](docs/img/blocked.png) |
-
-## Stays clean over time
-
-- Temporary rules stay in the local store and retire when their condition is met, such as a date, branch merge, tag, or file appearing or disappearing.
-- Changed decisions replace their old lines. Repeated decisions update a counter.
-- Session start flags missing paths and commands. `nsit doctor` proposes cleanup for unused, duplicate, or contradictory rules and warns when `CLAUDE.md` exceeds 200 lines.
+Start a new Claude Code session.
 
 ## The six jobs
 
 | Job | What you see |
 |---|---|
-| Remember decisions | A `kept` message. The rule comes back with who said it, when, and why. |
-| Retire old rules | An `expired` message when a condition is met, or a warning when a path or command goes missing. |
-| Scope rules | A rule surfaces when Claude works on a matching path or the prompt names its task keyword. |
-| Learn from failures | A `learned` message, a `CLAUDE.md` lesson, and a guard on the failed command. |
-| Keep instructions current | A changed decision updates its existing line. |
-| Enforce rules | The first attempt in a session is denied with a reminder to ask you. Two recorded violations or a correction like “I told you” turn the guard into a block. |
+| Remember decisions | Who set the rule, when, and why |
+| Retire old rules | `expired` when a condition is met |
+| Scope rules | Rules matching a path or task keyword |
+| Learn from failures | `CLAUDE.md` lesson and guard on failed command |
+| Keep instructions current | Changed decisions replace their old lines |
+| Enforce rules | Two recorded violations trigger a block |
+
+## Stays clean over time
+
+- Temporary rules expire on dates, merges, tags, or files appearing or disappearing.
+- Repeating a decision updates its counter. Session start flags missing paths and commands.
+- `nsit doctor` suggests cleanup and warns when `CLAUDE.md` exceeds 200 lines.
 
 ## What it writes where
 
-| Path | Content | Git |
+| Path | Contents | Git |
 |---|---|---|
-| `CLAUDE.md` | Global rules and lessons between `nsit` markers. Replaced handwritten lines are updated in place. | Commit |
-| `.claude/rules/nsit-<slug>-<id>.md` | One path-scoped rule with `paths:` frontmatter. | Commit |
-| `.claude/nsit/memory.json` | Rules, reasons, authors, dates, status, scope, expiry conditions, guards, and violations. Temporary and task rules live here. | Ignored |
-| `.claude/nsit/state/<session>.json` | Session bookkeeping, scrubbed failure records, and matched rule IDs. Deleted at session end or pruned after 24 hours. | Ignored |
-| `.claude/nsit/stale.json`, `.claude/nsit/usage.json`, `.claude/nsit/state/hook.log` | Staleness data, usage counters, and scrubbed hook errors. | Ignored |
-| `.git/hooks/commit-msg` | Optional commit check installed by `nsit check --install-hook`. | Local Git hook |
+| `CLAUDE.md` | Global rules and lessons | Commit |
+| `.claude/rules/` | Path-scoped rules | Commit |
+| `.claude/nsit/` | Local memory, session state, counters, logs | Gitignored |
+| `.git/hooks/commit-msg` | Optional staged-change check | Local hook |
 
-## Secrets
+## Safety
 
-- Hindsight refuses memory and lesson entries containing detected credentials. Record where to find the credential, such as `env DB_URL`.
-- It blocks detected secret-bearing writes to `CLAUDE.md`, `AGENTS.md`, `.claude/rules/`, and `.claude/nsit/`. It scrubs stored data and hook output.
-- Prompt text is never stored or quoted back. Failed commands containing credentials are recorded as `<program> [args withheld]`.
-
-## Permissions
-
-- Auto-approved for plain `nsit` commands where eligible. This includes `remember`, `list`, `why`, `learn`, `doctor`, adding or raising a guard with `enforce`, expiring a rule made this session, and expiring or forgetting a non-blocking rule the user said was done or asked to drop.
-- Other `expire` and `forget` calls, plus `relax` and `check`, use Claude Code’s normal permission prompt. A `Done:` marker can end a non-blocking rule made this session or one the user said was done.
-- Lifting a block requires an explicit request in the user’s own prompt and is never auto-approved. Replacing a blocked rule also requires the user to ask to lift it.
-
-## Network
-
-Hindsight’s hooks run local Python and Git with no network requests or model calls of their own. Claude Code connects to GitHub for installation and to its model as usual.
+- Hindsight rejects entries with detected credentials and scrubs stored data and hook output.
+- Prompts are never stored. Failed commands containing credentials have their arguments withheld.
+- Eligible `nsit` commands can be auto-approved. Lifting a block requires your explicit request and approval.
+- Hooks run locally without network requests or model calls. Claude Code connects as usual.
 
 ## `nsit` CLI
 
-Available to Claude’s Bash tool while the plugin is enabled.
+Claude’s Bash tool can run these subcommands while Hindsight is enabled.
 
-| Command | What it does |
+| Subcommand | Purpose |
 |---|---|
-| `nsit remember --text <rule>` | Record a rule with optional reason, scope, or expiry. |
-| `nsit list` / `nsit why <path>` | List active rules or explain which rules and guards apply to a path. |
-| `nsit learn --bad <cmd> --good <cmd>` | Save a lesson and guard the failed command. |
-| `nsit enforce` | Add or raise a guard. |
-| `nsit expire <id>` / `nsit forget <id>` / `nsit relax <id>` | End a rule or return its guard to reminder mode. |
-| `nsit doctor` | Propose cleanup for review. |
-| `nsit check [--install-hook]` | Check staged changes against guards or install the commit check. |
+| `remember --text <rule>` | Save a rule |
+| `list` / `why <path>` | List rules or explain path matches |
+| `learn --bad <cmd> --good <cmd>` / `enforce` | Save a lesson or strengthen a guard |
+| `expire` / `forget` / `relax` | End rules or return guards to reminders |
+| `doctor` / `check [--install-hook]` | Suggest cleanup or check staged changes |
 
 ## Results
 
-- The final regression passed 52/52 runs with Hindsight. All 22 job scenarios failed with an empty plugin. None of the 264 planted secrets appeared in files or hook output. [Final regression](docs/experiments/regression-final2.md)
-- The four capture approaches scored 45–48 out of 52 in the stage-two comparison. [Alternatives results](docs/experiments/alternatives-results.md)
-- Fresh-judge simulations on unseen projects surfaced issues that were fixed and covered by regression tests. [First review](docs/reviews/judge-sim-1.md), [fifth review](docs/reviews/judge-sim-5.md)
+- Hindsight passed 52/52 runs. The empty plugin failed all 22 scenarios. Files and hook output exposed 0/264 planted secrets. [Regression](docs/experiments/regression-final2.md)
+- Four capture approaches scored 45–48/52. Reviews on unseen projects led to fixes and regression tests. [Comparison](docs/experiments/alternatives-results.md) · [First review](docs/reviews/judge-sim-1.md) · [Fifth review](docs/reviews/judge-sim-5.md)
 
 ## Known limits
 
-- Capture depends on Claude writing a marker. Capture and rule-lift permissions rely on English phrasing.
-- Manual conditions generally need you to say they’re met or run `nsit expire`.
-- Staleness checks cover paths and commands. Review whether the instructions still make sense.
-- Temporary and task rules stay local. Claude Code loads path rule files when it reads a matching file.
-- Bash guard coverage is best-effort. Failure learning needs a recognizable error cause or a failed project script and skips test assertion failures.
+- Capture needs a marker from Claude. Capture and block-lift permissions rely on English phrasing.
+- Manual conditions usually need your confirmation or `nsit expire`.
+- Bash guards are best-effort. Failure learning skips test assertion failures.
