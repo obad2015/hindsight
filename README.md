@@ -27,6 +27,19 @@ after the merge
 - **Blocks** a rule that keeps getting broken: the first attempt in a session is denied with a reminder to ask you; two recorded violations, or one correction like "I told you", turn it into a block.
 - **No network, no extra model calls, no approval prompts.** Hooks spot the moment; the Claude session you already run makes the call in one marker line of its reply; the Stop hook stores it.
 
+## Private by design
+
+Hindsight adds no AI service and no cloud memory to your setup:
+
+- **No model calls of its own.** The Claude session you already run writes a one-line marker in its reply (`Memory:`, `Lesson:`, `Guard:`); a local hook reads it at the end of the turn. No API key, no second model, no per-action calls.
+- **No network.** The hooks are Python standard library plus local `git` (`log`, `branch`, `diff`, `rev-parse`; never `fetch`/`push`). A scan of `solution/` finds no `urllib`, `http`, `socket` or `requests` import and no URL it calls.
+- **No external memory.** Everything is a plain file in your repo, readable and diffable: `CLAUDE.md`, `.claude/rules/*.md`, and a gitignored `.claude/nsit/` store. Delete the folder and it is gone.
+- **Secrets never stored.** Credential-shaped text is refused or redacted before anything is written (see [Secrets](#secrets)).
+
+| Kept, in plain `CLAUDE.md` | Expired by itself after a merge | Blocked after a repeat |
+|---|---|---|
+| ![kept](docs/img/kept.png) | ![expired](docs/img/expired.png) | ![blocked](docs/img/blocked.png) |
+
 ## Install
 
 ```
