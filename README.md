@@ -4,6 +4,8 @@
 
 Built for Proxify’s “Never say it twice” challenge.
 
+▶️ **[Watch the demo (2:56)](https://www.youtube.com/watch?v=qYqFwX611S4)**
+
 ### Session 1
 
 **You:** Don't touch `src/billing` until the `payments-v2` branch is merged, finance is auditing it.
