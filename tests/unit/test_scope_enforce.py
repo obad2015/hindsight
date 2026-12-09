@@ -197,6 +197,7 @@ class ScopeEnforceTest(unittest.TestCase):
         rule = ("enforce", "--rule", "Never edit files in")
         self.assertEqual(self.run_cli(*rule, "--tool", "Edit|Bash", "--match", "x")[0], 1)
         self.assertEqual(self.run_cli(*rule, "--tool", "Edit", "--match", str(self.root / "src/gen/**"))[0], 0)
+        self.assertEqual(self.run_cli(*rule, "--tool", "Edit", "--glob", str(self.root / "**"), "--level", "block")[0], 1)
         self.assertEqual(self.run_cli(*rule, "--tool", "Edit", "--match", "src/gen/**", "--level", "block")[0], 0)
         [item] = store.active(self.root)
         self.assertEqual((item["text"], item["enforce"]),

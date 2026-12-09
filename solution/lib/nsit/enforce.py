@@ -341,15 +341,15 @@ def cli_enforce(root: Path, args) -> int:
         re.compile(regex or "")
     except re.error as error:
         return _usage_error(f"--regex is not a valid regex: {error}")
-    broad = _every_file(glob) if glob and args.level == "block" else None
-    if broad:
-        return _usage_error(f"not enforced: '{broad}' matches every such file in the project, so a block would stop all "
-                            "those edits; scope it to a directory (e.g. 'apps/web/**/*.tsx') or use --level remind")
     if glob and glob.startswith("/"):
         try:
             glob = Path(glob).relative_to(root).as_posix()
         except ValueError:
             glob = glob.lstrip("/")
+    broad = _every_file(glob) if glob and args.level == "block" else None
+    if broad:
+        return _usage_error(f"not enforced: '{broad}' matches every such file in the project, so a block would stop all "
+                            "those edits; scope it to a directory (e.g. 'apps/web/**/*.tsx') or use --level remind")
     matchers = [{"tool": "Edit", "match": glob, "level": args.level}] if file_tools else []
     matchers += [{"tool": "Bash", "match": regex, "level": args.level}] if regex and "Bash" in tools else []
     with store.locked(root):
