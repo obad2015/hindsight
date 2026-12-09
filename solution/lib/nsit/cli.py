@@ -93,7 +93,9 @@ def _end(root, item_id: str, status: str) -> int:
         if item is None:
             print(f"nsit: no item {item_id}", file=sys.stderr)
             return 1
-        render.remove(root, item)
+        location = (item.get("file"), item.get("line"))
+        if not any((i.get("file"), i.get("line")) == location for i in store.active(root)):
+            render.remove(root, item)
     print(f"{status} {item_id}: {item['text']}")
     return 0
 

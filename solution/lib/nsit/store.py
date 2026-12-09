@@ -149,7 +149,7 @@ def _same(existing: dict, new: dict) -> bool:
         and similar(existing["text"], new["text"])
         and polarity(existing["text"]) == polarity(new["text"])
         and existing["scope"] == new["scope"]
-        and existing["until"] == new["until"]
+        and all((existing["until"] or {}).get(key) == (new["until"] or {}).get(key) for key in ("type", "arg"))
     )
 
 

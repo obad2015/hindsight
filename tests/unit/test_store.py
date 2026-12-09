@@ -198,6 +198,19 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(headers, ['\npaths:\n  - "pages/**"\n', '\npaths:\n  - "src/**"\n'])
         self.assertEqual(store.load(self.root)["items"][0]["status"], "superseded")
 
+    def test_forget_old_id_keeps_line_of_active_twin(self):
+        self.cli("remember", "--text", "Use pnpm")
+        old = store.active(self.root)[0]
+        self.cli("forget", old["id"])
+        self.cli("remember", "--text", "Use pnpm")
+        self.cli("forget", old["id"])
+        self.assertIn(old["line"], (self.root / "CLAUDE.md").read_text())
+
+    def test_until_note_does_not_split_dedupe(self):
+        first = store.add(self.root, {"text": "Leave checkout alone", "until": {"type": "manual", "arg": "", "note": "a"}})
+        again = store.add(self.root, {"text": "Leave checkout alone", "until": {"type": "manual", "arg": "", "note": "b"}})
+        self.assertEqual(again["id"], first["id"])
+
     def test_replace_supersedes_the_item_behind_the_line(self):
         rows = [
             ("enforce on a hand-written line", "- Never edit `gen/` by hand.\n", ["enforce", "--rule", "Never edit", "--tool", "Edit", "--glob", "gen/**"],
