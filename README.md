@@ -30,11 +30,11 @@ after the merge
 ## Install
 
 ```
-/plugin marketplace add obad2015/never-say-it-twice-starter
+/plugin marketplace add obad2015/hindsight
 /plugin install hindsight@never-say-it-twice
 ```
 
-- Then start a new session. Short form on recent Claude Code: `/plugin install hindsight --marketplace obad2015/never-say-it-twice-starter`
+- Then start a new session. Short form on recent Claude Code: `/plugin install hindsight --marketplace obad2015/hindsight`
 - Try it from a clone without installing: `./try-plugin ~/some-project`.
 - **Requires** macOS or Linux and `python3` >= 3.9 (stdlib only, nothing to `pip install`). `git` is optional (author names, merged-branch checks, rename hints). Without a suitable python3 every hook exits 0 and SessionStart says `never-say-it-twice: python3 >= 3.9 not found, plugin inactive`.
 
