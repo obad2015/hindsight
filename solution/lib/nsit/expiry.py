@@ -78,7 +78,7 @@ def _cached(state: dict, key: str, compute: Callable[[], object]):
 
 
 def _cached_branch(root: Path, state: dict, wanted: str, since: str, branch_only: bool) -> Optional[dict]:
-    return _cached(state, f"v2:{branch_only}:{wanted}", lambda: branch_status(root, wanted, branch_only, since))
+    return _cached(state, f"v2:{branch_only}:{wanted}:{since}", lambda: branch_status(root, wanted, branch_only, since))
 
 
 def _branch_met(until: dict, status: Optional[dict]) -> Optional[str]:

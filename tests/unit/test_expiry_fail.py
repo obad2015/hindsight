@@ -7,10 +7,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 LIB = Path(__file__).resolve().parents[2] / "solution" / "lib"
 sys.path.insert(0, str(LIB))
-from nsit import doctor, failures, hookmain, stale, store  # noqa: E402
+from nsit import doctor, expiry, failures, hookmain, stale, store  # noqa: E402
 
 TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
 GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
@@ -127,6 +128,16 @@ class ExpiryFailTest(unittest.TestCase):
         self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "ls"}})
         self.assertNotIn("expired", self.hook("SessionStart", {}, "s2"))
         self.assertEqual(store.load(self.root)["items"][0]["status"], "active")
+
+    def test_branch_cache_keyed_by_since(self):
+        with mock.patch.object(expiry, "branch_status", side_effect=[{"a": 1}, {"b": 2}]):
+            state = {}
+            self.assertEqual(expiry._cached_branch(self.root, state, "x", "2026-01-01", True), {"a": 1})
+            self.assertEqual(expiry._cached_branch(self.root, state, "x", "2026-02-01", True), {"b": 2})
+
+    def test_mv_quoted_names_map_whole(self):
+        self.assertEqual(stale._moves("mv 'old name' 'new name'", self.root, str(self.root)), {"old name": "new name"})
+        self.assertEqual(stale._moves("mv old new x'", self.root, str(self.root)), {})
 
     def test_same_goal(self):
         cases = [("npm test", "make test", True), ("pytest", "PYTHONPATH=. pytest", True),

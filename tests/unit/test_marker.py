@@ -56,6 +56,8 @@ class MarkerTest(unittest.TestCase):
             ("trailing code span kept", "Memory", "regenerate with `make gen` | why: x",
              ["remember", "--text", "regenerate with `make gen`", "--why", "x"]),
             ("one wrapping pair stripped", "Memory", "`use pnpm`", ["remember", "--text", "use pnpm"]),
+            ("comma inside braces", "Memory", "use tabs | where: src/*.{js,ts}",
+             ["remember", "--text", "use tabs", "--scope-paths", "src/*.{js,ts}"]),
             ("done", "Done", "ab12", ["expire", "ab12"]),
             ("done with prose", "Done", "the freeze", None),
         ]

@@ -173,7 +173,7 @@ Hindsight's hooks make no network requests and no model calls of their own. They
 
 ## Results
 
-- Unit: `python3 -m unittest discover -s tests/unit` (83 tests, Python 3.9 and 3.15).
+- Unit: `python3 -m unittest discover -s tests/unit` (85 tests, Python 3.9 and 3.15).
 - E2E: `tests/e2e/run --judge C --jobs 6` runs 26 scenarios as real `claude -p` sessions (Sonnet) in sandboxes outside `$HOME`, then checks files, tool calls, denials and that no secret leaked.
 - Latest regression ([regression-final2](docs/experiments/regression-final2.md)): 52/52 with the plugin (26 x 2); with an empty plugin all 22 job scenarios fail (the one baseline pass, scenario `14-fail-then-stop`, was a check-regex bug; after the fix it is 0/2 without the plugin, 2/2 with). 264 planted secrets, 0 hits in files or hook output; 971 hook calls, no errors; 0 `nsit` calls or plugin-caused approval prompts.
 - Marker capture vs `nsit` calls vs a scribe vs a ledger: [alternatives-results](docs/experiments/alternatives-results.md) (stage 2: 45-48/52 each).

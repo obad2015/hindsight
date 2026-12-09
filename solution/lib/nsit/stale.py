@@ -331,11 +331,11 @@ def _on_session_start(event: dict, ctx) -> Optional[dict]:
 
 def _moves(command: str, root: Path, cwd: Optional[str]) -> Dict[str, Optional[str]]:
     moves: Dict[str, Optional[str]] = {}
-    for part in scope.subcommands(command):
-        try:
-            words = shlex.split(part)
-        except ValueError:
-            continue
+    try:
+        shlex.split(command)
+    except ValueError:
+        return {}
+    for words in scope.command_words(command):
         verb = next((tool for tool in MOVE_TOOLS if words[: len(tool.split())] == tool.split()), None)
         if verb is None:
             continue

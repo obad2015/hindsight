@@ -101,7 +101,7 @@ def to_argv(kind: str, body: str) -> Optional[List[str]]:
     if where.startswith("task:"):
         argv += ["--scope-task", *where[5:].replace(",", " ").split()]
     elif where:
-        argv += ["--scope-paths", *(_plain(glob) for glob in re.split(r"[,\s]+", where) if glob)]
+        argv += ["--scope-paths", *(_plain(glob) for glob in re.split(r"(?:,|\s)+(?![^{]*})", where) if glob)]
     argv += _until(fields["until"]) if fields.get("until") else []
     return argv + replace
 
