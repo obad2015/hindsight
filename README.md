@@ -40,6 +40,16 @@ Hindsight adds no AI service and no cloud memory to your setup:
 |---|---|---|
 | ![kept](docs/img/kept.png) | ![expired](docs/img/expired.png) | ![blocked](docs/img/blocked.png) |
 
+## Stays clean over time
+
+After months of work, `CLAUDE.md` should still read like a short, current brief:
+
+- **Temporary rules stay out of it.** "Until payments-v2 is merged" lives in the gitignored store and is briefed only while it applies.
+- **Rules expire.** When the condition is met (a date, a merged branch, a tag, a file appearing or going away), the rule retires itself.
+- **Replace, don't append.** A changed decision rewrites its old line; a repeated one is not added twice.
+- **Stale lines are flagged.** Paths, scripts and Make targets that no longer exist are pointed out at session start.
+- **`nsit doctor`** proposes removing unused, duplicate or contradicting rules and warns past 200 lines. It only proposes; you decide.
+
 ## Install
 
 ```
