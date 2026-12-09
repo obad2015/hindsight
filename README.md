@@ -2,7 +2,7 @@
 
 **Say it once. Claude keeps it, scopes it, retires it when it stops being true, and blocks it when it keeps being broken.**
 
-Hindsight is a Claude Code plugin (in `solution/`, published as `hindsight@hindsight`) that gives Claude a project memory. Built for the Proxify "Never say it twice" challenge, so its messages start with `never-say-it-twice`. Here Sam is the person typing (their git user name):
+Hindsight is a Claude Code plugin (in `solution/`, published as `hindsight@obad2015`) that gives Claude a project memory. Built for the Proxify "Never say it twice" challenge, so its messages start with `never-say-it-twice`. Here Sam is the person typing (their git user name):
 
 ```text
 You:     Don't touch src/billing until the payments-v2 branch is merged, finance is auditing it.
@@ -31,7 +31,7 @@ after the merge
 
 ```
 /plugin marketplace add obad2015/hindsight
-/plugin install hindsight@hindsight
+/plugin install hindsight@obad2015
 ```
 
 - Then start a new session. Short form on recent Claude Code: `/plugin install hindsight --marketplace obad2015/hindsight`
