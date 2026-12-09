@@ -1,9 +1,11 @@
 {
   "name": "never-say-it-twice",
-  "owner": { "name": "obad2015" },
+  "owner": {
+    "name": "obad2015"
+  },
   "plugins": [
     {
-      "name": "never-say-it-twice",
+      "name": "hindsight",
       "source": "./solution",
       "description": "Project memory for Claude Code: keeps decisions with who/when/why, scopes and expires them, learns from failed commands, keeps CLAUDE.md clean and blocks repeat violations. No network."
     }

@@ -1,5 +1,5 @@
 {
-  "name": "never-say-it-twice",
+  "name": "hindsight",
   "version": "0.1.0",
   "description": "Project memory for Claude Code: keeps decisions with who/when/why, scopes and expires them, learns from failed commands, keeps CLAUDE.md clean and blocks repeat violations. No network."
 }
